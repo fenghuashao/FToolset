@@ -1,6 +1,6 @@
 # FToolset
 
-FToolset 是一个离线运行的 Chrome 多工具扩展，聚焦**网页链接、文字与屏幕配色的本机快捷处理**。内置二维码生成与识别、链接净化、文字整理与字数统计、网页取色与对比度检查四款高频工具，支持 Chrome 111 及以上版本，界面提供简体中文和英文，并随系统自动适配浅色 / 深色模式。
+FToolset 是一个离线运行的 Chrome 多工具扩展，聚焦**网页链接、文字、屏幕配色与 JSON 数据的本机快捷处理**。内置二维码生成与识别、链接净化、文字整理与字数统计、网页取色与对比度检查、JSON 编辑器五款高频工具，支持 Chrome 111 及以上版本，界面提供简体中文和英文，并随系统自动适配浅色 / 深色模式。
 
 <img src="store-assets/screenshots/zh-cn-01-qr.png" width="720" alt="FToolset 在 Chrome 工具栏弹窗中生成二维码并展示四槽快捷切换栏">
 
@@ -19,6 +19,10 @@ FToolset 是一个离线运行的 Chrome 多工具扩展，聚焦**网页链接�
 - **网页取色**
   - 调用浏览器原生 `EyeDropper API` 吸取屏幕任意像素颜色（零额外权限），自动复制 HEX 并支持一键复制 HEX / RGB / HSL。
   - 内置黑白文字 **WCAG 2.1** 可读性对比度评估（`AAA / AA / AA 大字 / 偏低`），并在本机保存最近取色（最多 12 条）与收藏色板（最多 24 条）。
+- **JSON 编辑器**
+  - 支持 JSON 格式化（2/4 空格）、语法校验（精确到行列）、折叠树视图、压缩、转义/去转义与键排序。
+  - 粘贴 URL Params、XML 或 YAML 时自动识别并转换为 JSON 格式；也支持右键划选内容直达转换。
+  - 内置 JSON 转 XML、JSON 转 TypeScript 接口定义面板，以及底部 JavaScript 语法过滤框（零 `eval`，完全符合 MV3 严格 CSP），可实时过滤并一键应用到编辑器。
 
 ## 快捷导航与大屏工作台
 
@@ -58,12 +62,12 @@ npm run test:e2e
 Playwright 端到端测试会在 Chromium 中加载 `.output/chrome-mv3` 中的构建产物。运行 `npm run zip` 可生成 `.output/ftoolset-<版本>-chrome.zip`，提审步骤见 [Chrome Web Store 提审清单](store-assets/RELEASE_CHECKLIST.md)。
 
 - `entrypoints/` 包含工具栏弹窗/全屏工作台和后台 Service Worker。
-- `src/tools/` 包含工具注册表及 `qr-code`、`link-cleaner`、`text-cleaner`、`color-picker` 实现。
+- `src/tools/` 包含工具注册表及 `qr-code`、`link-cleaner`、`text-cleaner`、`color-picker`、`json-editor` 实现。
 - `public/_locales/` 包含简体中文和英文文案。
 
 ## 隐私与权限
 
-所有二维码编解码、链接净化、文字处理与屏幕取色均在浏览器本机离线完成，生产 CSP 严格禁止任何外连（`connect-src 'none'`）。扩展仅申请 `activeTab`、`storage`、`contextMenus` 三项最小权限，不使用 Chrome 同步存储，无需账号，也不收集任何使用统计。[隐私政策](store-assets/PRIVACY.md) · [Chrome 权限说明](store-assets/PERMISSIONS_JUSTIFICATION.md) · [第三方许可通知](public/THIRD-PARTY-NOTICES.txt)
+所有二维码编解码、链接净化、文字处理、屏幕取色与 JSON 格式化/转换/过滤均在浏览器本机离线完成，生产 CSP 严格禁止任何外连（`connect-src 'none'`）。扩展仅申请 `activeTab`、`storage`、`contextMenus` 三项最小权限，不使用 Chrome 同步存储，无需账号，也不收集任何使用统计。[隐私政策](store-assets/PRIVACY.md) · [Chrome 权限说明](store-assets/PERMISSIONS_JUSTIFICATION.md) · [第三方许可通知](public/THIRD-PARTY-NOTICES.txt)
 
 ## 开源许可
 

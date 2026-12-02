@@ -70,6 +70,21 @@ export const toolRegistry = [
     keywords: ['color', 'colour', 'picker', 'eyedropper', 'hex', 'rgb', 'hsl', 'wcag', 'contrast', 'palette', 'swatch', '取色', '颜色', '色值', '配色', '吸管', '对比度', '色板'],
     component: lazy(() => import('./color-picker')),
   },
+  {
+    id: TOOL_IDS.jsonEditor,
+    nameKey: 'toolJsonName',
+    shortNameKey: 'toolJsonShortName',
+    descKey: 'toolJsonDescription',
+    icon: 'braces',
+    category: 'data',
+    keywords: [
+      'json', 'editor', 'format', 'pretty', 'minify', 'compress', 'escape', 'unescape',
+      'xml', 'yaml', 'yml', 'url', 'params', 'query', 'typescript', 'ts', 'interface',
+      'filter', 'javascript', 'js', 'tree', 'validate',
+      '编辑器', '格式化', '压缩', '转义', '去转义', '过滤', '转换', '参数', '树',
+    ],
+    component: lazy(() => import('./json-editor')),
+  },
 ] as const satisfies readonly ToolDefinition[];
 
 export function getTool(id: unknown): ToolDefinition {

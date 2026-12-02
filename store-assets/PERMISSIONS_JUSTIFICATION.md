@@ -4,7 +4,7 @@
 
 ## Single purpose
 
-FToolset is an offline Chrome toolbar utility for preparing web links, text, and screen colors before copying or sharing. Users can generate or decode QR codes, strip common tracking parameters from links, count or clean copied text, and pick screen colors with contrast checks entirely on their device.
+FToolset is an offline Chrome toolbar utility for preparing web links, text, screen colors, and JSON data before copying or sharing. Users can generate or decode QR codes, strip common tracking parameters from links, count or clean copied text, pick screen colors with contrast checks, and format, convert, or filter JSON entirely on their device.
 
 ## `activeTab`
 
@@ -16,8 +16,8 @@ FToolset stores the last selected tool, quick-bar visibility, pinned quick-bar t
 
 ## `contextMenus`
 
-FToolset adds Chrome context menu commands for links (generate QR code, clean tracking parameters) and selected text (generate QR code, clean and count text). When the user chooses a command, FToolset reads only the selected text or target link URL from the Chrome menu event and processes it locally on the device.
+FToolset adds Chrome context menu commands for links (generate QR code, clean tracking parameters) and selected text (generate QR code, clean and count text, open in JSON editor). When the user chooses a command, FToolset reads only the selected text or target link URL from the Chrome menu event and processes it locally on the device.
 
 ## Remote code
 
-Select **No**. The extension packages all executable code and dependencies in the ZIP. QR encoding/decoding, link cleaning, text processing, and color picking/contrast calculations run entirely offline in the browser without loading remotely hosted code.
+Select **No**. The extension packages all executable code and dependencies in the ZIP. QR encoding/decoding, link cleaning, text processing, color picking/contrast calculations, and JSON parsing/conversion/filtering run entirely offline in the browser without loading remotely hosted code or using `eval`.

@@ -55,6 +55,7 @@ describe('multi-tool context menus', () => {
     expect(create.mock.calls.map(([menu]) => menu)).toEqual([
       { id: 'qr-from-selection', title: 'menuSelection', contexts: ['selection'] },
       { id: 'text-from-selection', title: 'menuCleanText', contexts: ['selection'] },
+      { id: 'json-from-selection', title: 'menuFormatJson', contexts: ['selection'] },
       { id: 'qr-from-link', title: 'menuLink', contexts: ['link'] },
       { id: 'clean-from-link', title: 'menuCleanLink', contexts: ['link'] },
     ]);

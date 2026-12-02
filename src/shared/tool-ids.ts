@@ -3,6 +3,7 @@ export const TOOL_IDS = {
   linkCleaner: 'link-cleaner',
   textCleaner: 'text-cleaner',
   colorPicker: 'color-picker',
+  jsonEditor: 'json-editor',
 } as const;
 
 export type ToolId = (typeof TOOL_IDS)[keyof typeof TOOL_IDS];

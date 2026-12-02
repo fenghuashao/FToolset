@@ -33,6 +33,13 @@ export const contextToolMenus: readonly ContextToolMenu[] = [
     toolId: TOOL_IDS.textCleaner,
   },
   {
+    id: 'json-from-selection',
+    context: 'selection',
+    titleKey: 'menuFormatJson',
+    contentKey: 'selectionText',
+    toolId: TOOL_IDS.jsonEditor,
+  },
+  {
     id: 'qr-from-link',
     context: 'link',
     titleKey: 'menuLink',

@@ -1,0 +1,303 @@
+import { describe, expect, it } from 'vitest';
+import {
+  escapeJsonText,
+  formatJsonValue,
+  jsonToTypeScript,
+  jsonToXml,
+  minifyJsonValue,
+  sortJsonKeys,
+  unescapeJsonText,
+} from '../../src/tools/json-editor/converters';
+import { evaluateJsFilter } from '../../src/tools/json-editor/js-filter';
+import { formatChildPath } from '../../src/tools/json-editor/JsonTree';
+import {
+  autoConvertToJson,
+  parseJsonStrict,
+  parseUrlParams,
+  parseXml,
+  parseYaml,
+} from '../../src/tools/json-editor/parsers';
+import type { JsonValue } from '../../src/tools/json-editor/types';
+
+describe('JSON strict parser and auto-converters', () => {
+  it('parses valid JSON and reports line/column for syntax errors', () => {
+    expect(parseJsonStrict('{"a": 1}')).toEqual({ ok: true, value: { a: 1 } });
+
+    const invalid = parseJsonStrict('{\n  "a": 1,\n  "b": \n}');
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) {
+      expect(invalid.error.message.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('auto-converts URL Params from full URLs, leading ?, and raw query strings', () => {
+    expect(parseUrlParams('https://example.com/api?page=2&tag=a&tag=b&q=hello+world#top')).toEqual({
+      page: '2',
+      tag: ['a', 'b'],
+      q: 'hello world',
+    });
+
+    expect(parseUrlParams('?foo=bar&ids[]=1&ids[]=2')).toEqual({
+      foo: 'bar',
+      ids: ['1', '2'],
+    });
+
+    expect(parseUrlParams('user=alice&role=admin')).toEqual({
+      user: 'alice',
+      role: 'admin',
+    });
+
+    // Must not misclassify plain text or YAML as URL Params
+    expect(parseUrlParams('hello world')).toBeNull();
+    expect(parseUrlParams('a = b')).toBeNull();
+    expect(parseUrlParams('name: alice')).toBeNull();
+    expect(parseUrlParams('https://example.com/no-query')).toBeNull();
+  });
+
+  it('auto-converts XML with attributes, repeated elements, CDATA, comments, and entities', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <!-- comment -->
+      <catalog id="42">
+        <book lang="en">
+          <title>Clean &amp; Clear</title>
+          <summary><![CDATA[<raw> & text]]></summary>
+        </book>
+        <book lang="zh">
+          <title>代码整洁之道</title>
+        </book>
+        <empty />
+      </catalog>`;
+
+    expect(parseXml(xml)).toEqual({
+      catalog: {
+        '@_id': '42',
+        book: [
+          {
+            '@_lang': 'en',
+            title: 'Clean & Clear',
+            summary: '<raw> & text',
+          },
+          {
+            '@_lang': 'zh',
+            title: '代码整洁之道',
+          },
+        ],
+        empty: '',
+      },
+    });
+
+    // Rejects mismatched or malformed XML
+    expect(parseXml('<root><a>1</b></root>')).toBeNull();
+    expect(parseXml('a < b && c > d')).toBeNull();
+  });
+
+  it('auto-converts YAML with nested objects, sequences, flow syntax, block scalars, and comments', () => {
+    const yaml = `---
+# service config
+name: ftoolset
+version: 1.3
+enabled: true
+empty: null
+tags:
+  - json
+  - xml
+  - yaml
+users:
+  - id: 1
+    name: "Alice"
+    roles: [admin, editor]
+  - id: 2
+    name: 'Bob'
+    meta: { active: false, score: 99 }
+notes: |
+  line one
+  line two
+...`;
+
+    expect(parseYaml(yaml)).toEqual({
+      name: 'ftoolset',
+      version: 1.3,
+      enabled: true,
+      empty: null,
+      tags: ['json', 'xml', 'yaml'],
+      users: [
+        { id: 1, name: 'Alice', roles: ['admin', 'editor'] },
+        { id: 2, name: 'Bob', meta: { active: false, score: 99 } },
+      ],
+      notes: 'line one\nline two',
+    });
+
+    // Must not misclassify plain prose as YAML
+    expect(parseYaml('just a normal sentence')).toBeNull();
+  });
+
+  it('detects and converts JSON, URL Params, XML, and YAML via autoConvertToJson', () => {
+    const fromJson = autoConvertToJson('{"a":1}');
+    expect(fromJson.ok && fromJson.format).toBe('json');
+
+    const fromUrl = autoConvertToJson('a=1&b=two');
+    expect(fromUrl.ok && fromUrl.format).toBe('url-params');
+    if (fromUrl.ok) expect(fromUrl.value).toEqual({ a: '1', b: 'two' });
+
+    const fromXml = autoConvertToJson('<user><name>Ada</name></user>');
+    expect(fromXml.ok && fromXml.format).toBe('xml');
+    if (fromXml.ok) expect(fromXml.value).toEqual({ user: { name: 'Ada' } });
+
+    const fromYaml = autoConvertToJson('name: Ada\nactive: true');
+    expect(fromYaml.ok && fromYaml.format).toBe('yaml');
+    if (fromYaml.ok) expect(fromYaml.value).toEqual({ name: 'Ada', active: true });
+  });
+});
+
+describe('JSON converters (format, minify, escape/unescape, sort, XML, TypeScript)', () => {
+  it('formats, minifies, sorts keys, escapes, and unescapes JSON', () => {
+    const data: JsonValue = { b: 2, a: { d: 4, c: 3 } };
+    expect(minifyJsonValue(data)).toBe('{"b":2,"a":{"d":4,"c":3}}');
+    expect(formatJsonValue(sortJsonKeys(data), 2)).toBe(
+      '{\n  "a": {\n    "c": 3,\n    "d": 4\n  },\n  "b": 2\n}',
+    );
+
+    const escaped = escapeJsonText('{\n  "msg": "hi \\"there\\""\n}');
+    expect(escaped).toBe('"{\\"msg\\":\\"hi \\\\\\"there\\\\\\"\\"}"');
+
+    const unescaped = unescapeJsonText(escaped);
+    expect(unescaped).toEqual({
+      ok: true,
+      text: '{\n  "msg": "hi \\"there\\""\n}',
+    });
+
+    // Also unescapes bare unquoted escaped JSON
+    const bareUnescaped = unescapeJsonText('{\\"a\\":1,\\"b\\":\\"ok\\"}');
+    expect(bareUnescaped).toEqual({
+      ok: true,
+      text: '{\n  "a": 1,\n  "b": "ok"\n}',
+    });
+
+    expect(unescapeJsonText('{"plain": true}')).toEqual({ ok: false });
+  });
+
+  it('converts JSON to well-formed XML including attributes, arrays, and escaping', () => {
+    const xml = jsonToXml({
+      user: {
+        '@_id': '7',
+        name: 'A & B <dev>',
+        roles: ['admin', 'ops'],
+        empty: null,
+      },
+    });
+    expect(xml).toBe([
+      '<user id="7">',
+      '  <name>A &amp; B &lt;dev&gt;</name>',
+      '  <roles>admin</roles>',
+      '  <roles>ops</roles>',
+      '  <empty />',
+      '</user>',
+    ].join('\n'));
+
+    expect(jsonToXml([1, 2])).toBe('<root>\n  <item>1</item>\n  <item>2</item>\n</root>');
+  });
+
+  it('generates clean TypeScript interfaces with optional fields, unions, and quoted keys', () => {
+    const ts = jsonToTypeScript({
+      'request-id': 'abc',
+      count: 2,
+      users: [
+        { id: 1, name: 'Alice', nickname: 'Ali' },
+        { id: 2, name: 'Bob', active: true },
+      ],
+      tags: ['a', 1],
+      meta: null,
+    });
+
+    expect(ts).toContain('export interface Root {');
+    expect(ts).toContain('"request-id": string;');
+    expect(ts).toContain('count: number;');
+    expect(ts).toContain('users: User[];');
+    expect(ts).toContain('tags: (string | number)[];');
+    expect(ts).toContain('meta: null;');
+    expect(ts).toContain('export interface User {');
+    expect(ts).toContain('nickname?: string;');
+    expect(ts).toContain('active?: boolean;');
+  });
+});
+
+describe('CSP-safe JavaScript filter evaluator', () => {
+  const sample: JsonValue = {
+    meta: { total: 3, env: 'prod' },
+    users: [
+      { id: 1, name: 'Alice', age: 28, active: true, tags: ['admin', 'dev'] },
+      { id: 2, name: 'Bob', age: 17, active: false, tags: ['guest'] },
+      { id: 3, name: 'Charlie', age: 34, active: true, tags: ['dev', 'ops'] },
+    ],
+  };
+
+  it('supports implicit root shorthand, top-level keys, and $, data, root aliases', () => {
+    expect(evaluateJsFilter(sample, '.meta.total')).toMatchObject({ ok: true, value: 3 });
+    expect(evaluateJsFilter(sample, 'meta.env')).toMatchObject({ ok: true, value: 'prod' });
+    expect(evaluateJsFilter(sample, '$.users[0].name')).toMatchObject({ ok: true, value: 'Alice' });
+    expect(evaluateJsFilter(sample, 'data.users.length')).toMatchObject({ ok: true, value: 3 });
+    expect(evaluateJsFilter(sample, 'root.users.at(-1).name')).toMatchObject({ ok: true, value: 'Charlie' });
+    expect(evaluateJsFilter([{ name: 'first' }, { name: 'second' }], '[1].name')).toMatchObject({
+      ok: true,
+      value: 'second',
+    });
+    expect(evaluateJsFilter({ 'kebab-key': 42 }, '["kebab-key"]')).toMatchObject({
+      ok: true,
+      value: 42,
+    });
+  });
+
+  it('supports chaining filter, map, reduce, sort (non-mutating), destructuring, templates, regex, and Set', () => {
+    const activeNames = evaluateJsFilter(
+      sample,
+      'users.filter(u => u.active && u.age >= 25).map(({ id, name }) => ({ id, label: `${name} (#${id})` }))',
+    );
+    expect(activeNames).toMatchObject({
+      ok: true,
+      value: [
+        { id: 1, label: 'Alice (#1)' },
+        { id: 3, label: 'Charlie (#3)' },
+      ],
+    });
+
+    const totalAge = evaluateJsFilter(sample, 'users.reduce((sum, u) => sum + u.age, 0)');
+    expect(totalAge).toMatchObject({ ok: true, value: 79 });
+
+    const uniqueTags = evaluateJsFilter(sample, '[...new Set(users.flatMap(u => u.tags))]');
+    expect(uniqueTags).toMatchObject({ ok: true, value: ['admin', 'dev', 'guest', 'ops'] });
+
+    const regexMatch = evaluateJsFilter(sample, 'users.filter(u => /^c/i.test(u.name)).map(u => u.name)');
+    expect(regexMatch).toMatchObject({ ok: true, value: ['Charlie'] });
+
+    const sortedByAgeDesc = evaluateJsFilter(sample, 'users.sort((a, b) => b.age - a.age).map(u => u.id)');
+    expect(sortedByAgeDesc).toMatchObject({ ok: true, value: [3, 1, 2] });
+    // Ensure original array order was NOT mutated
+    expect((sample as { users: Array<{ id: number }> }).users.map((u) => u.id)).toEqual([1, 2, 3]);
+
+    // Optional chaining and nullish coalescing
+    const opt = evaluateJsFilter(sample, 'users[99]?.name ?? "missing"');
+    expect(opt).toMatchObject({ ok: true, value: 'missing' });
+
+    // Block arrow body with const + return
+    const blockBody = evaluateJsFilter(
+      sample,
+      'users.map(u => { const upper = u.name.toUpperCase(); return `${upper}:${u.age}`; })',
+    );
+    expect(blockBody).toMatchObject({ ok: true, value: ['ALICE:28', 'BOB:17', 'CHARLIE:34'] });
+  });
+
+  it('blocks prototype escape attempts and unsafe globals', () => {
+    expect(evaluateJsFilter(sample, 'users.constructor')).toMatchObject({ ok: false });
+    expect(evaluateJsFilter(sample, '$.__proto__')).toMatchObject({ ok: false });
+    expect(evaluateJsFilter(sample, 'window')).toMatchObject({ ok: false });
+    expect(evaluateJsFilter(sample, 'globalThis')).toMatchObject({ ok: false });
+    expect(evaluateJsFilter(sample, 'fetch("https://example.com")')).toMatchObject({ ok: false });
+  });
+
+  it('formats tree node child paths as valid JS filter expressions', () => {
+    expect(formatChildPath('$', 'users')).toBe('users');
+    expect(formatChildPath('users', 0)).toBe('users[0]');
+    expect(formatChildPath('users[0]', 'first-name')).toBe('users[0]["first-name"]');
+    expect(formatChildPath('$', 0)).toBe('$[0]');
+  });
+});

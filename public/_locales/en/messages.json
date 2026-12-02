@@ -6,7 +6,7 @@
     "message": "FToolset"
   },
   "extensionDescription": {
-    "message": "Offline QR code generator & decoder, link cleaner, text cleaner, and screen color picker in your Chrome toolbar."
+    "message": "Offline QR code generator & decoder, link cleaner, text cleaner, color picker, and JSON editor in your Chrome toolbar."
   },
   "rateExtension": {
     "message": "Rate on Chrome Web Store"
@@ -64,6 +64,15 @@
   },
   "toolColorDescription": {
     "message": "Pick any pixel color on screen, copy HEX/RGB/HSL, and check text contrast."
+  },
+  "toolJsonName": {
+    "message": "JSON editor"
+  },
+  "toolJsonShortName": {
+    "message": "JSON"
+  },
+  "toolJsonDescription": {
+    "message": "Format, minify, escape, auto-convert URL/XML/YAML, export XML/TypeScript, and filter JSON with JS."
   },
   "tools": {
     "message": "Tools"
@@ -155,6 +164,9 @@
   },
   "menuCleanText": {
     "message": "Clean & count selected text"
+  },
+  "menuFormatJson": {
+    "message": "Open selection in JSON editor"
   },
   "qrModeLabel": {
     "message": "QR code mode"
@@ -562,5 +574,240 @@
   },
   "colorClearRecent": {
     "message": "Clear"
+  },
+  "jsonViewModeLabel": {
+    "message": "Editor view mode"
+  },
+  "jsonViewCode": {
+    "message": "Edit"
+  },
+  "jsonViewTree": {
+    "message": "Tree"
+  },
+  "jsonIndentLabel": {
+    "message": "Indentation"
+  },
+  "jsonIndentSpaces": {
+    "message": "$COUNT$ spaces",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonSummaryObject": {
+    "message": "Object · $COUNT$ keys",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonSummaryArray": {
+    "message": "Array · $COUNT$ items",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonFormatUrlParams": {
+    "message": "URL Params"
+  },
+  "jsonActionFormat": {
+    "message": "Format"
+  },
+  "jsonActionMinify": {
+    "message": "Minify"
+  },
+  "jsonActionEscape": {
+    "message": "Escape"
+  },
+  "jsonActionUnescape": {
+    "message": "Unescape"
+  },
+  "jsonActionSortKeys": {
+    "message": "Sort keys"
+  },
+  "jsonActionToXml": {
+    "message": "To XML"
+  },
+  "jsonActionToTs": {
+    "message": "To TypeScript"
+  },
+  "jsonAutoConvertedBanner": {
+    "message": "Auto-converted from $FORMAT$ to JSON.",
+    "placeholders": {
+      "format": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonAutoConvertedToast": {
+    "message": "Converted $FORMAT$ to JSON.",
+    "placeholders": {
+      "format": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonDetectedConvertHint": {
+    "message": "Detected $FORMAT$. Convert to JSON?",
+    "placeholders": {
+      "format": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonConvertNow": {
+    "message": "Convert"
+  },
+  "jsonDismiss": {
+    "message": "Dismiss"
+  },
+  "jsonSyntaxErrorLineCol": {
+    "message": "Line $LINE$, col $COL$: $DETAIL$",
+    "placeholders": {
+      "line": {
+        "content": "$1"
+      },
+      "col": {
+        "content": "$2"
+      },
+      "detail": {
+        "content": "$3"
+      }
+    }
+  },
+  "jsonSyntaxError": {
+    "message": "Invalid JSON: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonInputLabel": {
+    "message": "JSON content"
+  },
+  "jsonInputPlaceholder": {
+    "message": "Paste JSON, URL Params, XML, or YAML…"
+  },
+  "jsonExportXmlTitle": {
+    "message": "XML output"
+  },
+  "jsonExportTsTitle": {
+    "message": "TypeScript interfaces"
+  },
+  "jsonClosePanel": {
+    "message": "Close output"
+  },
+  "jsonCopy": {
+    "message": "Copy"
+  },
+  "jsonCopyJson": {
+    "message": "Copy JSON"
+  },
+  "jsonCopySuccess": {
+    "message": "JSON copied to clipboard."
+  },
+  "jsonExportCopied": {
+    "message": "Converted output copied."
+  },
+  "jsonFilterCopied": {
+    "message": "Filtered result copied."
+  },
+  "jsonCopyError": {
+    "message": "Could not copy. Select and copy manually."
+  },
+  "jsonUndo": {
+    "message": "Undo"
+  },
+  "jsonClear": {
+    "message": "Clear"
+  },
+  "jsonInvalidAction": {
+    "message": "Fix JSON syntax errors first."
+  },
+  "jsonAlreadyFormatted": {
+    "message": "JSON is already formatted."
+  },
+  "jsonAlreadyMinified": {
+    "message": "JSON is already minified."
+  },
+  "jsonAlreadySorted": {
+    "message": "Keys are already sorted."
+  },
+  "jsonUnescapeError": {
+    "message": "Input is not an escaped JSON string."
+  },
+  "jsonFilterLabel": {
+    "message": "JavaScript filter"
+  },
+  "jsonFilterHint": {
+    "message": "Use $ / data or top-level keys"
+  },
+  "jsonFilterPlaceholder": {
+    "message": "e.g. items.filter(x => x.active).map(x => x.name)"
+  },
+  "jsonFilterClear": {
+    "message": "Clear filter"
+  },
+  "jsonFilterResultLabel": {
+    "message": "Filter result"
+  },
+  "jsonFilterApply": {
+    "message": "Apply to editor"
+  },
+  "jsonFilterApplied": {
+    "message": "Applied filter result to editor."
+  },
+  "jsonFilterApplyUndefined": {
+    "message": "Cannot apply undefined as JSON."
+  },
+  "jsonTreeLabel": {
+    "message": "JSON tree view"
+  },
+  "jsonTreeHint": {
+    "message": "Hover any node to filter by path"
+  },
+  "jsonTreeExpandAll": {
+    "message": "Expand all"
+  },
+  "jsonTreeCollapseAll": {
+    "message": "Collapse all"
+  },
+  "jsonTreeExpandNode": {
+    "message": "Expand node"
+  },
+  "jsonTreeCollapseNode": {
+    "message": "Collapse node"
+  },
+  "jsonTreeKeys": {
+    "message": "$COUNT$ keys",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonTreeItems": {
+    "message": "$COUNT$ items",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonTreeFilterAction": {
+    "message": "Filter"
+  },
+  "jsonTreeUsePath": {
+    "message": "Filter by $PATH$",
+    "placeholders": {
+      "path": {
+        "content": "$1"
+      }
+    }
   }
 }

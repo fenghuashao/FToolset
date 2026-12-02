@@ -19,6 +19,7 @@ describe('tool registry', () => {
       TOOL_IDS.linkCleaner,
       TOOL_IDS.textCleaner,
       TOOL_IDS.colorPicker,
+      TOOL_IDS.jsonEditor,
     ]);
     expect(getTool(defaultToolId).id).toBe('qr-code');
   });
@@ -39,6 +40,8 @@ describe('tool registry', () => {
     expect(ids('字数 断行', zh)).toEqual([TOOL_IDS.textCleaner]);
     expect(ids('eyedropper wcag', en)).toEqual([TOOL_IDS.colorPicker]);
     expect(ids('取色 对比度', zh)).toEqual([TOOL_IDS.colorPicker]);
+    expect(ids('json yaml typescript', en)).toEqual([TOOL_IDS.jsonEditor]);
+    expect(ids('json 格式化 过滤', zh)).toEqual([TOOL_IDS.jsonEditor]);
     expect(ids('  ', en)).toEqual(toolRegistry.map((tool) => tool.id));
     expect(ids('timestamp', en)).toEqual([]);
   });

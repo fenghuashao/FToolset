@@ -750,3 +750,94 @@ test('picks screen colors via EyeDropper, handles Esc cancel, checks WCAG contra
   await expect(fullTab.getByRole('heading', { name: 'Color picker', exact: true })).toBeVisible();
   await expect(fullTab.getByRole('textbox', { name: 'Color value', exact: true })).toHaveValue('#000000');
 });
+
+test('formats JSON, auto-converts pasted URL Params/XML/YAML, exports XML/TypeScript, and filters with CSP-safe JS', async ({ extension }) => {
+  const popup = await openPopup(extension);
+  await popup.setViewportSize({ width: 400, height: 600 });
+
+  // Open JSON editor via Search bar (since default 4 quick-bar slots stay preserved).
+  await popup.getByRole('button', { name: 'Search tools', exact: true }).click();
+  const searchInput = popup.getByRole('searchbox', { name: 'Search tools', exact: true });
+  await searchInput.fill('json');
+  await searchInput.press('Enter');
+  await expect(popup.getByRole('heading', { name: 'JSON editor', exact: true })).toBeVisible();
+  await expect.poll(() => popup.evaluate(() => document.body.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+
+  const editor = popup.getByRole('textbox', { name: 'JSON content', exact: true });
+
+  async function simulatePaste(text: string) {
+    await editor.fill('');
+    await editor.evaluate((el: HTMLTextAreaElement, payload: string) => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', payload);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, text);
+  }
+
+  // 1. Pasting URL Params auto-converts to formatted JSON.
+  await simulatePaste('https://example.com/search?q=ftoolset&tag=json&tag=chrome');
+  await expect(editor).toHaveValue('{\n  "q": "ftoolset",\n  "tag": [\n    "json",\n    "chrome"\n  ]\n}');
+
+  // 2. Pasting XML auto-converts to formatted JSON.
+  await simulatePaste('<user id="7"><name>Ada</name><role>admin</role></user>');
+  await expect(editor).toHaveValue('{\n  "user": {\n    "@_id": "7",\n    "name": "Ada",\n    "role": "admin"\n  }\n}');
+
+  // 3. Pasting YAML auto-converts to formatted JSON.
+  await simulatePaste('users:\n  - id: 1\n    name: Alice\n    active: true\n  - id: 2\n    name: Bob\n    active: false');
+  const expectedYamlJson = JSON.stringify(
+    {
+      users: [
+        { id: 1, name: 'Alice', active: true },
+        { id: 2, name: 'Bob', active: false },
+      ],
+    },
+    null,
+    2,
+  );
+  await expect(editor).toHaveValue(expectedYamlJson);
+
+  // 4. Minify, Escape, Unescape, Format round-trip.
+  await popup.getByRole('button', { name: 'Minify', exact: true }).click();
+  await expect(editor).toHaveValue('{"users":[{"id":1,"name":"Alice","active":true},{"id":2,"name":"Bob","active":false}]}');
+  await popup.getByRole('button', { name: 'Escape', exact: true }).click();
+  await expect(editor).toHaveValue('"{\\"users\\":[{\\"id\\":1,\\"name\\":\\"Alice\\",\\"active\\":true},{\\"id\\":2,\\"name\\":\\"Bob\\",\\"active\\":false}]}"');
+  await popup.getByRole('button', { name: 'Unescape', exact: true }).click();
+  await expect(editor).toHaveValue(expectedYamlJson);
+
+  // 5. Export JSON -> XML and JSON -> TypeScript.
+  await popup.getByRole('button', { name: 'To XML', exact: true }).click();
+  const exportOutput = popup.locator('#json-export-output');
+  await expect(exportOutput).toBeVisible();
+  await expect(exportOutput).toHaveValue(/<users>\s*<id>1<\/id>/);
+
+  await popup.getByRole('button', { name: 'To TypeScript', exact: true }).click();
+  await expect(exportOutput).toHaveValue(/export interface Root \{[\s\S]*users: User\[\];/);
+  await expect(exportOutput).toHaveValue(/export interface User \{[\s\S]*active: boolean;/);
+  await popup.getByRole('button', { name: 'Close output', exact: true }).click();
+  await expect(exportOutput).toHaveCount(0);
+
+  // 6. Tree view renders and supports collapsing/expanding.
+  await popup.getByRole('button', { name: 'Tree', exact: true }).click();
+  await expect(popup.getByRole('tree', { name: 'JSON tree view', exact: true })).toBeVisible();
+  await popup.getByRole('button', { name: 'Edit', exact: true }).click();
+
+  // 7. Bottom JavaScript filter runs safely under MV3 strict CSP and applies to editor.
+  const filterInput = popup.getByRole('textbox', { name: 'JavaScript filter', exact: true });
+  await filterInput.fill('users.filter(u => u.active).map(u => u.name)');
+  const filterOutput = popup.getByRole('textbox', { name: 'Filter result', exact: true });
+  await expect(filterOutput).toHaveValue('[\n  "Alice"\n]');
+
+  await popup.getByRole('button', { name: 'Apply to editor', exact: true }).click();
+  await expect(editor).toHaveValue('[\n  "Alice"\n]');
+  await expect(filterInput).toHaveValue('');
+
+  // 8. Expanding to full tab hands off the active JSON draft cleanly.
+  const [fullTab] = await Promise.all([
+    extension.context.waitForEvent('page'),
+    popup.getByRole('button', { name: 'Open in full tab', exact: true }).click(),
+  ]);
+  await fullTab.setViewportSize({ width: 1024, height: 720 });
+  await expect(fullTab.getByRole('heading', { name: 'JSON editor', exact: true })).toBeVisible();
+  await expect(fullTab.getByRole('textbox', { name: 'JSON content', exact: true })).toHaveValue('[\n  "Alice"\n]');
+});
+

@@ -6,7 +6,7 @@
     "message": "FToolset"
   },
   "extensionDescription": {
-    "message": "离线二维码生成与识别、链接净化、文字整理字数统计与网页取色配色助手。本机运行、无需账号、零上传。"
+    "message": "离线二维码生成与识别、链接净化、文字整理、网页取色与 JSON 编辑器。本机运行、无需账号、零上传。"
   },
   "rateExtension": {
     "message": "去商店评分"
@@ -64,6 +64,15 @@
   },
   "toolColorDescription": {
     "message": "吸取屏幕任意像素颜色，复制 HEX/RGB/HSL 并检查文字对比度。"
+  },
+  "toolJsonName": {
+    "message": "JSON 编辑器"
+  },
+  "toolJsonShortName": {
+    "message": "JSON"
+  },
+  "toolJsonDescription": {
+    "message": "JSON 格式化、压缩、转义，支持 URL/XML/YAML 自动转换、转 XML/TS 与 JS 过滤。"
   },
   "tools": {
     "message": "工具"
@@ -155,6 +164,9 @@
   },
   "menuCleanText": {
     "message": "整理所选文本 / 统计字数"
+  },
+  "menuFormatJson": {
+    "message": "用 JSON 编辑器格式化所选内容"
   },
   "qrModeLabel": {
     "message": "二维码模式"
@@ -562,5 +574,240 @@
   },
   "colorClearRecent": {
     "message": "清空"
+  },
+  "jsonViewModeLabel": {
+    "message": "编辑视图模式"
+  },
+  "jsonViewCode": {
+    "message": "编辑"
+  },
+  "jsonViewTree": {
+    "message": "树视图"
+  },
+  "jsonIndentLabel": {
+    "message": "缩进空格数"
+  },
+  "jsonIndentSpaces": {
+    "message": "$COUNT$ 空格",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonSummaryObject": {
+    "message": "对象 · $COUNT$ 个键",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonSummaryArray": {
+    "message": "数组 · $COUNT$ 项",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonFormatUrlParams": {
+    "message": "URL 参数"
+  },
+  "jsonActionFormat": {
+    "message": "格式化"
+  },
+  "jsonActionMinify": {
+    "message": "压缩"
+  },
+  "jsonActionEscape": {
+    "message": "转义"
+  },
+  "jsonActionUnescape": {
+    "message": "去转义"
+  },
+  "jsonActionSortKeys": {
+    "message": "键排序"
+  },
+  "jsonActionToXml": {
+    "message": "转 XML"
+  },
+  "jsonActionToTs": {
+    "message": "转 TypeScript"
+  },
+  "jsonAutoConvertedBanner": {
+    "message": "已自动将 $FORMAT$ 转为 JSON 格式。",
+    "placeholders": {
+      "format": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonAutoConvertedToast": {
+    "message": "已将 $FORMAT$ 转为 JSON。",
+    "placeholders": {
+      "format": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonDetectedConvertHint": {
+    "message": "检测到 $FORMAT$，是否转为 JSON？",
+    "placeholders": {
+      "format": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonConvertNow": {
+    "message": "立即转换"
+  },
+  "jsonDismiss": {
+    "message": "关闭"
+  },
+  "jsonSyntaxErrorLineCol": {
+    "message": "第 $LINE$ 行第 $COL$ 列：$DETAIL$",
+    "placeholders": {
+      "line": {
+        "content": "$1"
+      },
+      "col": {
+        "content": "$2"
+      },
+      "detail": {
+        "content": "$3"
+      }
+    }
+  },
+  "jsonSyntaxError": {
+    "message": "JSON 语法错误：$DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonInputLabel": {
+    "message": "JSON 内容"
+  },
+  "jsonInputPlaceholder": {
+    "message": "粘贴 JSON、URL Params、XML 或 YAML，自动转为 JSON…"
+  },
+  "jsonExportXmlTitle": {
+    "message": "XML 输出"
+  },
+  "jsonExportTsTitle": {
+    "message": "TypeScript 类型定义"
+  },
+  "jsonClosePanel": {
+    "message": "关闭输出面板"
+  },
+  "jsonCopy": {
+    "message": "复制"
+  },
+  "jsonCopyJson": {
+    "message": "复制 JSON"
+  },
+  "jsonCopySuccess": {
+    "message": "已复制 JSON 到剪贴板。"
+  },
+  "jsonExportCopied": {
+    "message": "已复制转换结果。"
+  },
+  "jsonFilterCopied": {
+    "message": "已复制过滤结果。"
+  },
+  "jsonCopyError": {
+    "message": "无法自动复制，请手动选中复制。"
+  },
+  "jsonUndo": {
+    "message": "撤销"
+  },
+  "jsonClear": {
+    "message": "清空"
+  },
+  "jsonInvalidAction": {
+    "message": "请先修正 JSON 语法错误。"
+  },
+  "jsonAlreadyFormatted": {
+    "message": "当前已是格式化状态。"
+  },
+  "jsonAlreadyMinified": {
+    "message": "当前已是压缩状态。"
+  },
+  "jsonAlreadySorted": {
+    "message": "对象键已是排序状态。"
+  },
+  "jsonUnescapeError": {
+    "message": "当前内容不是已转义的 JSON 字符串。"
+  },
+  "jsonFilterLabel": {
+    "message": "JavaScript 过滤"
+  },
+  "jsonFilterHint": {
+    "message": "支持 $ / data 或直接写顶层键名"
+  },
+  "jsonFilterPlaceholder": {
+    "message": "如 items.filter(x => x.active).map(x => x.name)"
+  },
+  "jsonFilterClear": {
+    "message": "清空过滤"
+  },
+  "jsonFilterResultLabel": {
+    "message": "过滤结果"
+  },
+  "jsonFilterApply": {
+    "message": "应用到编辑器"
+  },
+  "jsonFilterApplied": {
+    "message": "已将过滤结果应用到编辑器。"
+  },
+  "jsonFilterApplyUndefined": {
+    "message": "无法将 undefined 应用为 JSON。"
+  },
+  "jsonTreeLabel": {
+    "message": "JSON 树视图"
+  },
+  "jsonTreeHint": {
+    "message": "悬停节点可快速生成过滤路径"
+  },
+  "jsonTreeExpandAll": {
+    "message": "全部展开"
+  },
+  "jsonTreeCollapseAll": {
+    "message": "全部折叠"
+  },
+  "jsonTreeExpandNode": {
+    "message": "展开节点"
+  },
+  "jsonTreeCollapseNode": {
+    "message": "折叠节点"
+  },
+  "jsonTreeKeys": {
+    "message": "$COUNT$ 键",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonTreeItems": {
+    "message": "$COUNT$ 项",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "jsonTreeFilterAction": {
+    "message": "过滤"
+  },
+  "jsonTreeUsePath": {
+    "message": "按路径 $PATH$ 过滤",
+    "placeholders": {
+      "path": {
+        "content": "$1"
+      }
+    }
   }
 }
