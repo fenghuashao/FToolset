@@ -5,6 +5,7 @@ import { TOOL_IDS, type ToolId } from '../shared/tool-ids';
 
 export interface ToolProps {
   readonly launchText?: string;
+  readonly restoreDraft?: boolean;
   readonly currentPageUrl: string;
   readonly openTool: (toolId: ToolId, launchText?: string) => void;
   readonly reportDraft?: (text: string) => void;

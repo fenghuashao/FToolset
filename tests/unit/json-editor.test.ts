@@ -20,14 +20,39 @@ import {
 import type { JsonValue } from '../../src/tools/json-editor/types';
 
 describe('JSON strict parser and auto-converters', () => {
+  it.each([
+    ['xml', '\r\n<root>\r\n  <a>1</b>\r\n</root>', 3, 7, 'Expected </a>'],
+    ['xml', '<root\r\n  id=42 />', 2, 6, 'quoted XML attribute'],
+    ['xml', '<root>\r\n  <a>\r\n', 3, 1, 'Expected </a>'],
+    ['yaml', 'a: 1\r\n  b: 2', 2, 3, 'Unexpected indentation'],
+    ['yaml', '---\r\n# note\r\nlist:\r\n  -   key: [1, 2}\r\n', 4, 17, 'Expected ]'],
+    ['yaml', 'a:\r\n \tb: 2', 2, 2, 'Tabs are not allowed'],
+    ['yaml', '---\r\nname: "abc\r\n', 2, 11, 'Unclosed YAML quoted string'],
+    ['url-params', '?tag=x\r\nbody=y', 2, 1, 'Expected &'],
+    ['url-params', '\r\n  ?tag=x&\r\n tag=y\r\n  body=z', 4, 3, 'Expected &'],
+    ['url-params', 'a=1&\r\n  malformed', 2, 3, 'Expected a name=value'],
+    ['url-params', 'a=1\r\n  &b=2&\r\n  bad%xy=3', 3, 6, 'Invalid percent encoding'],
+  ] as const)('reports %s error in original CRLF input %j', (format, input, line, column, message) => {
+    expect(autoConvertToJson(input)).toMatchObject({
+      ok: false, format, error: { line, column, message: expect.stringContaining(message) },
+    });
+  });
+
   it('parses valid JSON and reports line/column for syntax errors', () => {
     expect(parseJsonStrict('{"a": 1}')).toEqual({ ok: true, value: { a: 1 } });
 
-    const invalid = parseJsonStrict('{\n  "a": 1,\n  "b": \n}');
-    expect(invalid.ok).toBe(false);
-    if (!invalid.ok) {
-      expect(invalid.error.message.length).toBeGreaterThan(0);
-    }
+    expect(parseJsonStrict('{\r\n  "a": 1,\r\n  "b": ]\r\n}')).toMatchObject({
+      ok: false, error: { message: expect.any(String), line: 3, column: 8 },
+    });
+    expect(autoConvertToJson('{\r\n  "a": [\r\n')).toMatchObject({
+      ok: false, format: 'json', error: { line: 3, column: 1 },
+    });
+    expect(parseJsonStrict('{\r\n  "a" 1\r\n}')).toMatchObject({
+      ok: false, error: { line: 2, column: 7 },
+    });
+    expect(parseJsonStrict('{\r\n  "a": nXll\r\n}')).toMatchObject({
+      ok: false, error: { line: 2, column: 9 },
+    });
   });
 
   it('auto-converts URL Params from full URLs, leading ?, and raw query strings', () => {
@@ -91,6 +116,18 @@ describe('JSON strict parser and auto-converters', () => {
     expect(parseXml('a < b && c > d')).toBeNull();
   });
 
+  it('accepts query delimiters at line breaks and preserves percent-encoded CRLF', () => {
+    expect(autoConvertToJson('?tag=a&\r\n  tag=b\r\n &body=a%0D%0Ab\r\n')).toMatchObject({
+      ok: true, format: 'url-params', value: { tag: ['a', 'b'], body: 'a\r\nb' },
+    });
+    expect(parseUrlParams('?body=a\r\nb')).toBeNull();
+  });
+
+  it('normalizes literal XML line endings while preserving explicit character references', () => {
+    expect(autoConvertToJson('<item>\r\n<name>甲\r\n乙&#13;丙</name>\r\n<raw><![CDATA[a\rb]]></raw></item>'))
+      .toMatchObject({ ok: true, format: 'xml', value: { item: { name: '甲\n乙\r丙', raw: 'a\nb' } } });
+  });
+
   it('auto-converts YAML with nested objects, sequences, flow syntax, block scalars, and comments', () => {
     const yaml = `---
 # service config
@@ -124,11 +161,31 @@ notes: |
         { id: 1, name: 'Alice', roles: ['admin', 'editor'] },
         { id: 2, name: 'Bob', meta: { active: false, score: 99 } },
       ],
-      notes: 'line one\nline two',
+      notes: 'line one\nline two\n',
     });
 
     // Must not misclassify plain prose as YAML
     expect(parseYaml('just a normal sentence')).toBeNull();
+  });
+
+  it('preserves CRLF YAML blocks and applies clip, strip and keep to the original line breaks', () => {
+    const source = [
+      'literal: |', '  甲', '  # literal text',
+      'folded: >', '  first', '  second', '', '  next', '    * bullet', '  final', '',
+      'strip: |-', '  line', '',
+      'keep: >+', '  one', '  two', '', '',
+    ].join('\r\n');
+    expect(autoConvertToJson(source)).toMatchObject({
+      ok: true,
+      format: 'yaml',
+      value: {
+        literal: '甲\n# literal text\n',
+        folded: 'first second\nnext\n  * bullet\nfinal\n',
+        strip: 'line',
+        keep: 'one two\n\n',
+      },
+    });
+    expect(parseYaml('literal: |\r\n  no final break')).toEqual({ literal: 'no final break' });
   });
 
   it('detects and converts JSON, URL Params, XML, and YAML via autoConvertToJson', () => {

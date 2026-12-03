@@ -1,5 +1,6 @@
 import type {
   AutoConvertResult,
+  DetectedFormat,
   JsonArray,
   JsonObject,
   JsonParseErrorInfo,
@@ -12,7 +13,9 @@ function offsetToLineColumn(text: string, offset: number): { line: number; colum
   let line = 1;
   let lastLineStart = 0;
   for (let i = 0; i < clamped; i += 1) {
-    if (text.charCodeAt(i) === 10) {
+    const ch = text[i];
+    if (ch === '\r' && text[i + 1] === '\n') continue;
+    if (ch === '\n' || ch === '\r') {
       line += 1;
       lastLineStart = i + 1;
     }
@@ -20,23 +23,87 @@ function offsetToLineColumn(text: string, offset: number): { line: number; colum
   return { line, column: clamped - lastLineStart + 1 };
 }
 
+type JsonStep = 'value' | 'end' | 'object-start' | 'key' | 'colon' | 'object-tail' | 'array-start' | 'array-tail';
+
+// Some JSON.parse errors omit the offset. Walk the grammar only in that case.
+function findJsonErrorOffset(input: string): number {
+  const pending: JsonStep[] = ['end', 'value'];
+  const whitespace = /[ \t\r\n]*/y;
+  const number = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+  const stringContent = /(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*/y;
+  let offset = 0;
+
+  while (pending.length > 0) {
+    const step = pending.pop();
+    whitespace.lastIndex = offset;
+    whitespace.test(input);
+    offset = whitespace.lastIndex;
+    const token = input[offset];
+    if (token === undefined || step === 'end') return offset;
+
+    switch (step) {
+      case 'object-start':
+        if (token === '}') offset += 1;
+        else pending.push('object-tail', 'value', 'colon', 'key');
+        break;
+      case 'array-start':
+        if (token === ']') offset += 1;
+        else pending.push('array-tail', 'value');
+        break;
+      case 'colon':
+        if (token !== ':') return offset;
+        offset += 1;
+        break;
+      case 'object-tail':
+      case 'array-tail':
+        if (token === ',') {
+          if (step === 'object-tail') pending.push(step, 'value', 'colon', 'key');
+          else pending.push(step, 'value');
+        } else if (token !== (step === 'object-tail' ? '}' : ']')) {
+          return offset;
+        }
+        offset += 1;
+        break;
+      case 'key':
+      case 'value': {
+        if (token === '"') {
+          stringContent.lastIndex = offset + 1;
+          stringContent.test(input);
+          offset = stringContent.lastIndex;
+          if (input[offset] !== '"') return offset;
+          offset += 1;
+          break;
+        }
+        if (step === 'key') return offset;
+        if (token === '{' || token === '[') {
+          pending.push(token === '{' ? 'object-start' : 'array-start');
+          offset += 1;
+          break;
+        }
+        const literal = token === 't' ? 'true' : token === 'f' ? 'false' : token === 'n' ? 'null' : '';
+        if (literal) {
+          for (const char of literal) {
+            if (input[offset] !== char) return offset;
+            offset += 1;
+          }
+        } else {
+          number.lastIndex = offset;
+          if (!number.test(input)) return offset;
+          offset = number.lastIndex;
+        }
+        break;
+      }
+    }
+  }
+  return offset;
+}
+
 function extractJsonError(input: string, error: unknown): JsonParseErrorInfo {
   const rawMessage = error instanceof Error ? error.message : String(error);
-  const lineColMatch = /line\s+(\d+)\s+column\s+(\d+)/i.exec(rawMessage);
-  if (lineColMatch) {
-    return {
-      message: rawMessage,
-      line: Number(lineColMatch[1]),
-      column: Number(lineColMatch[2]),
-    };
-  }
-  const posMatch = /position\s+(\d+)/i.exec(rawMessage);
-  if (posMatch) {
-    const pos = Number(posMatch[1]);
-    const { line, column } = offsetToLineColumn(input, pos);
-    return { message: rawMessage, line, column };
-  }
-  return { message: rawMessage };
+  // Anchoring avoids mistaking quoted user input for the parser's position.
+  const posMatch = /at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(rawMessage);
+  const offset = posMatch ? Number(posMatch[1]) : findJsonErrorOffset(input);
+  return { message: rawMessage, ...offsetToLineColumn(input, offset) };
 }
 
 export function parseJsonStrict(input: string): StrictJsonResult {
@@ -49,6 +116,24 @@ export function parseJsonStrict(input: string): StrictJsonResult {
   }
 }
 
+type SourceResult<T> = { value: T } | { error: JsonParseErrorInfo } | null;
+
+class SourceSyntaxError extends Error {
+  constructor(message: string, readonly offset: number) {
+    super(message);
+  }
+}
+
+function readSource<T>(text: string, parse: () => T | null): SourceResult<T> {
+  try {
+    const value = parse();
+    return value === null ? null : { value };
+  } catch (error) {
+    if (!(error instanceof SourceSyntaxError)) throw error;
+    return { error: { message: error.message, ...offsetToLineColumn(text, error.offset) } };
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* URL Params -> JSON                                                         */
 /* -------------------------------------------------------------------------- */
@@ -56,70 +141,111 @@ export function parseJsonStrict(input: string): StrictJsonResult {
 const URL_PARAM_KEY_RE = /^[A-Za-z0-9_.\-$%@~]+(?:\[\])?$/;
 
 export function parseUrlParams(input: string): JsonObject | null {
-  const trimmed = input.trim();
-  if (!trimmed || /[\r\n]/.test(trimmed)) return null;
+  const result = readUrlParams(input);
+  return result && 'value' in result ? result.value : null;
+}
+
+function readUrlParams(input: string): SourceResult<JsonObject> {
+  const source = input.trimStart();
+  const start = input.length - source.length;
+  const joins: Array<{ index: number; ampersand: number; removed: number }> = [];
+  let removed = 0;
+  const trimmed = source.trimEnd().replace(/&[ \t]*(?:\r\n?|\n)[ \t]*|[ \t]*(?:\r\n?|\n)[ \t]*&/g, (match, offset: number) => {
+    const length = match.length - 1;
+    joins.push({ index: offset - removed, ampersand: offset + match.indexOf('&'), removed: length });
+    removed += length;
+    return '&';
+  });
+  if (!trimmed) return null;
   if (trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('<')) return null;
 
+  const hashIdx = trimmed.indexOf('#');
+  const candidate = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  const questionIdx = candidate.indexOf('?');
+  const relative = questionIdx > 0 && /^\S+$/.test(candidate.slice(0, questionIdx));
+  const firstRawKey = /^([^\s=&]+)=/.exec(candidate)?.[1];
+  const resemblesQuery = questionIdx === 0 || relative ||
+    (firstRawKey !== undefined && URL_PARAM_KEY_RE.test(firstRawKey));
+
+  function invalid(message: string, offset: number): SourceResult<JsonObject> {
+    if (!resemblesQuery) return null;
+    let original = offset;
+    for (const join of joins) {
+      if (join.index > offset) break;
+      if (join.index === offset) {
+        original = join.ampersand;
+        break;
+      }
+      original += join.removed;
+    }
+    return { error: { message, ...offsetToLineColumn(input, start + original) } };
+  }
+
+  const newline = trimmed.search(/[\r\n]/);
+  if (newline >= 0) {
+    const nextContent = trimmed.slice(newline).search(/\S/);
+    return invalid('Expected & between query parameters on separate lines', newline + Math.max(0, nextContent));
+  }
+
   let query = '';
+  let queryStart = Math.max(0, questionIdx + 1);
   let explicitUrlOrQuery = false;
 
   if (/^https?:\/\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
-      if (!parsed.search || parsed.search === '?') return null;
+      if (!parsed.search || parsed.search === '?') return invalid('Expected query parameters after ?', queryStart);
       query = parsed.search.slice(1);
       explicitUrlOrQuery = true;
     } catch {
-      return null;
+      return invalid('Invalid URL before the query parameters', trimmed.indexOf('://') + 3);
     }
   } else if (trimmed.startsWith('?')) {
-    const hashIdx = trimmed.indexOf('#');
-    query = (hashIdx >= 0 ? trimmed.slice(1, hashIdx) : trimmed.slice(1)).trim();
+    const rawQuery = candidate.slice(1);
+    queryStart += rawQuery.length - rawQuery.trimStart().length;
+    query = rawQuery.trim();
     explicitUrlOrQuery = true;
   } else {
-    const hashIdx = trimmed.indexOf('#');
-    const candidate = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
-    const questionIdx = candidate.indexOf('?');
     if (questionIdx > 0 && /^[^\s]+\?[^\s]+$/.test(candidate)) {
       query = candidate.slice(questionIdx + 1);
       explicitUrlOrQuery = true;
     } else {
-      if (!candidate.includes('=')) return null;
+      if (!candidate.includes('=')) return invalid('Expected a name=value query parameter', queryStart);
       // Reject YAML-like key: value lines or prose with unencoded spaces around '='
       if (/:\s/.test(candidate) && !candidate.includes('&')) return null;
       query = candidate;
+      queryStart = 0;
     }
   }
 
-  if (!query) return null;
-
-  const segments = query.split('&').filter((part) => part.length > 0);
-  if (segments.length === 0) return null;
-
-  let eqCount = 0;
-  for (const segment of segments) {
+  let hasPair = false;
+  for (const { 0: segment, index } of query.matchAll(/[^&]+/g)) {
+    const offset = queryStart + index;
     const eqIndex = segment.indexOf('=');
     if (eqIndex <= 0) {
-      if (!explicitUrlOrQuery) return null;
+      if (!explicitUrlOrQuery) return invalid('Expected a name=value query parameter', offset);
       continue;
     }
     const rawKey = segment.slice(0, eqIndex);
-    const rawVal = segment.slice(eqIndex + 1);
     if (!explicitUrlOrQuery) {
       // Avoid misclassifying plain text like "a = b" or CSS/code snippets as query strings
-      if (/\s/.test(rawKey) || /\s/.test(rawVal)) return null;
+      const whitespace = segment.search(/\s/);
+      if (whitespace >= 0) return invalid('Unexpected whitespace in a query parameter', offset + whitespace);
       let decodedKey: string;
       try {
         decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' '));
       } catch {
-        return null;
+        const invalidEscape = rawKey.search(/%(?![a-f0-9]{2})/i);
+        return invalid('Invalid percent encoding in a query parameter name', offset + Math.max(0, invalidEscape));
       }
-      if (!URL_PARAM_KEY_RE.test(rawKey) && !URL_PARAM_KEY_RE.test(decodedKey)) return null;
+      if (!URL_PARAM_KEY_RE.test(rawKey) && !URL_PARAM_KEY_RE.test(decodedKey)) {
+        return invalid('Invalid query parameter name', offset);
+      }
     }
-    eqCount += 1;
+    hasPair = true;
   }
 
-  if (eqCount === 0) return null;
+  if (!hasPair) return invalid('Expected a name=value query parameter', queryStart + Math.max(0, query.search(/[^&]/)));
 
   const params = new URLSearchParams(query);
   const result: JsonObject = {};
@@ -141,7 +267,7 @@ export function parseUrlParams(input: string): JsonObject | null {
     }
   }
 
-  return count > 0 ? result : null;
+  return count > 0 ? { value: result } : null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -186,14 +312,17 @@ class XmlParser {
     this.len = src.length;
   }
 
-  parse(): JsonObject | null {
+  parse(): JsonObject {
     this.skipProlog();
-    if (this.pos >= this.len || this.src[this.pos] !== '<') return null;
+    if (this.src[this.pos] !== '<') this.fail('Expected an XML root element');
     const element = this.parseElement(0);
-    if (!element) return null;
     this.skipMisc();
-    if (this.pos !== this.len) return null;
+    if (this.pos !== this.len) this.fail('Unexpected content after the XML root element');
     return { [element.name]: element.value };
+  }
+
+  private fail(message: string, offset = this.pos): never {
+    throw new SourceSyntaxError(message, offset);
   }
 
   private skipWhitespace() {
@@ -207,11 +336,11 @@ class XmlParser {
       this.skipWhitespace();
       if (this.src.startsWith('<!--', this.pos)) {
         const end = this.src.indexOf('-->', this.pos + 4);
-        if (end < 0) return;
+        if (end < 0) this.fail('Unclosed XML comment', this.len);
         this.pos = end + 3;
       } else if (this.src.startsWith('<?', this.pos)) {
         const end = this.src.indexOf('?>', this.pos + 2);
-        if (end < 0) return;
+        if (end < 0) this.fail('Unclosed XML processing instruction', this.len);
         this.pos = end + 2;
       } else {
         break;
@@ -236,7 +365,7 @@ class XmlParser {
         }
         i += 1;
       }
-      if (depth !== 0) return;
+      if (depth !== 0) this.fail('Unclosed XML doctype', this.len);
       this.skipMisc();
     }
   }
@@ -251,13 +380,13 @@ class XmlParser {
     return this.src.slice(start, this.pos);
   }
 
-  private parseElement(depth: number): { name: string; value: JsonValue } | null {
-    if (depth > MAX_XML_DEPTH) return null;
-    if (this.src[this.pos] !== '<') return null;
+  private parseElement(depth: number): { name: string; value: JsonValue } {
+    if (depth > MAX_XML_DEPTH) this.fail('XML nesting too deep');
+    if (this.src[this.pos] !== '<') this.fail('Expected an XML opening tag');
     this.pos += 1;
 
     const name = this.readName();
-    if (!name) return null;
+    if (!name) this.fail('Expected an XML element name');
 
     const attrs: Record<string, string> = {};
     let hasAttrs = false;
@@ -274,20 +403,20 @@ class XmlParser {
         this.pos += 1;
         break;
       }
-      if (this.pos === beforeWs) return null;
+      if (this.pos === beforeWs) this.fail('Expected whitespace or the end of the XML opening tag');
 
       const attrName = this.readName();
-      if (!attrName) return null;
+      if (!attrName) this.fail('Expected an XML attribute name');
       this.skipWhitespace();
-      if (this.src[this.pos] !== '=') return null;
+      if (this.src[this.pos] !== '=') this.fail('Expected = after the XML attribute name');
       this.pos += 1;
       this.skipWhitespace();
       const quote = this.src[this.pos];
-      if (quote !== '"' && quote !== "'") return null;
+      if (quote !== '"' && quote !== "'") this.fail('Expected a quoted XML attribute value');
       this.pos += 1;
       const valStart = this.pos;
       const valEnd = this.src.indexOf(quote, valStart);
-      if (valEnd < 0) return null;
+      if (valEnd < 0) this.fail('Unclosed XML attribute value', this.len);
       attrs[`@_${attrName}`] = decodeXmlEntities(this.src.slice(valStart, valEnd));
       hasAttrs = true;
       this.pos = valEnd + 1;
@@ -298,11 +427,13 @@ class XmlParser {
 
     while (this.pos < this.len) {
       if (this.src.startsWith('</', this.pos)) {
+        const closeStart = this.pos;
         this.pos += 2;
         const closeName = this.readName();
-        if (closeName !== name) return null;
+        if (!closeName) this.fail('Expected an XML closing tag name');
+        if (closeName !== name) this.fail('Expected </' + name + '> but found </' + closeName + '>', closeStart);
         this.skipWhitespace();
-        if (this.src[this.pos] !== '>') return null;
+        if (this.src[this.pos] !== '>') this.fail('Expected > after the XML closing tag name');
         this.pos += 1;
 
         const combinedText = textChunks.join('').trim();
@@ -336,38 +467,41 @@ class XmlParser {
 
       if (this.src.startsWith('<![CDATA[', this.pos)) {
         const end = this.src.indexOf(']]>', this.pos + 9);
-        if (end < 0) return null;
+        if (end < 0) this.fail('Unclosed XML CDATA section', this.len);
         textChunks.push(this.src.slice(this.pos + 9, end));
         this.pos = end + 3;
       } else if (this.src.startsWith('<!--', this.pos)) {
         const end = this.src.indexOf('-->', this.pos + 4);
-        if (end < 0) return null;
+        if (end < 0) this.fail('Unclosed XML comment', this.len);
         this.pos = end + 3;
       } else if (this.src.startsWith('<?', this.pos)) {
         const end = this.src.indexOf('?>', this.pos + 2);
-        if (end < 0) return null;
+        if (end < 0) this.fail('Unclosed XML processing instruction', this.len);
         this.pos = end + 2;
       } else if (this.src[this.pos] === '<') {
-        const child = this.parseElement(depth + 1);
-        if (!child) return null;
-        children.push(child);
+        children.push(this.parseElement(depth + 1));
       } else {
         const nextTag = this.src.indexOf('<', this.pos);
-        if (nextTag < 0) return null;
+        if (nextTag < 0) break;
         const rawText = this.src.slice(this.pos, nextTag);
         textChunks.push(decodeXmlEntities(rawText));
         this.pos = nextTag;
       }
     }
 
-    return null;
+    this.fail('Expected </' + name + '> before the end of XML input', this.len);
   }
 }
 
 export function parseXml(input: string): JsonObject | null {
-  const cleaned = input.replace(/^\uFEFF/, '').trim();
-  if (!cleaned.startsWith('<')) return null;
-  return new XmlParser(cleaned).parse();
+  const result = readXml(input);
+  return result && 'value' in result ? result.value : null;
+}
+
+function readXml(input: string): SourceResult<JsonObject> {
+  const cleaned = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (!cleaned.trimStart().startsWith('<')) return null;
+  return readSource(cleaned, () => new XmlParser(cleaned).parse());
 }
 
 /* -------------------------------------------------------------------------- */
@@ -378,9 +512,12 @@ interface YamlLine {
   readonly indent: number;
   readonly content: string;
   readonly raw: string;
+  readonly hasBreak: boolean;
+  readonly offset: number;
 }
 
 const MAX_YAML_DEPTH = 100;
+const YAML_SEQUENCE_ITEM = /^-(?:[ \t]|$)/;
 
 function stripInlineComment(line: string): string {
   let quote: '"' | "'" | null = null;
@@ -459,13 +596,20 @@ function findUnquotedColon(text: string): number {
   return -1;
 }
 
-function splitTopLevelCommas(text: string): string[] | null {
-  const parts: string[] = [];
+function splitYamlFlow(text: string, offset: number): Array<{ text: string; offset: number }> {
+  const parts: Array<{ text: string; offset: number }> = [];
   let quote: '"' | "'" | null = null;
-  let braceDepth = 0;
-  let bracketDepth = 0;
-  let start = 0;
-  for (let i = 0; i < text.length; i += 1) {
+  const closing = [text[0] === '[' ? ']' : '}'];
+  let start = 1;
+
+  function append(end: number) {
+    const raw = text.slice(start, end);
+    const item = raw.trimStart();
+    const itemOffset = offset + start + raw.length - item.length;
+    if (item) parts.push({ text: item.trimEnd(), offset: itemOffset });
+  }
+
+  for (let i = 1; i < text.length; i += 1) {
     const ch = text[i];
     if (quote === '"') {
       if (ch === '\\') i += 1;
@@ -477,62 +621,56 @@ function splitTopLevelCommas(text: string): string[] | null {
       }
     } else if (ch === '"' || ch === "'") {
       quote = ch;
-    } else if (ch === '{') {
-      braceDepth += 1;
-    } else if (ch === '}') {
-      braceDepth -= 1;
-      if (braceDepth < 0) return null;
-    } else if (ch === '[') {
-      bracketDepth += 1;
-    } else if (ch === ']') {
-      bracketDepth -= 1;
-      if (bracketDepth < 0) return null;
-    } else if (ch === ',' && braceDepth === 0 && bracketDepth === 0) {
-      parts.push(text.slice(start, i).trim());
+    } else if (ch === '{' || ch === '[') {
+      closing.push(ch === '{' ? '}' : ']');
+    } else if (ch === '}' || ch === ']') {
+      const expected = closing.pop();
+      if (ch !== expected) throw new SourceSyntaxError('Expected ' + expected + ' in YAML flow collection', offset + i);
+      if (closing.length === 0) {
+        append(i);
+        const trailing = text.slice(i + 1).search(/\S/);
+        if (trailing >= 0) throw new SourceSyntaxError('Unexpected content after YAML flow collection', offset + i + 1 + trailing);
+        return parts;
+      }
+    } else if (ch === ',' && closing.length === 1) {
+      if (!text.slice(start, i).trim()) throw new SourceSyntaxError('Expected a YAML flow collection entry', offset + i);
+      append(i);
       start = i + 1;
     }
   }
-  if (quote !== null || braceDepth !== 0 || bracketDepth !== 0) return null;
-  const tail = text.slice(start).trim();
-  if (tail.length > 0) parts.push(tail);
-  return parts;
+  if (quote) throw new SourceSyntaxError('Unclosed YAML quoted string', offset + text.length);
+  throw new SourceSyntaxError('Expected ' + closing.at(-1) + ' before the end of the YAML flow collection', offset + text.length);
 }
 
-function parseYamlScalar(raw: string, depth: number): JsonValue {
-  if (depth > MAX_YAML_DEPTH) throw new Error('YAML nesting too deep');
-  const trimmed = raw.trim();
+function parseYamlScalar(trimmed: string, depth: number, offset: number): JsonValue {
+  if (depth > MAX_YAML_DEPTH) throw new SourceSyntaxError('YAML nesting too deep', offset);
   if (trimmed === '' || trimmed === 'null' || trimmed === 'Null' || trimmed === 'NULL' || trimmed === '~') {
     return null;
   }
   if (trimmed === 'true' || trimmed === 'True' || trimmed === 'TRUE') return true;
   if (trimmed === 'false' || trimmed === 'False' || trimmed === 'FALSE') return false;
 
-  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-    const unquoted = unquoteYamlString(trimmed);
-    if (unquoted !== null) return unquoted;
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    const quoted = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/.exec(trimmed)?.[0];
+    if (!quoted) throw new SourceSyntaxError('Unclosed YAML quoted string', offset + trimmed.length);
+    const trailing = trimmed.slice(quoted.length).search(/\S/);
+    if (trailing >= 0) throw new SourceSyntaxError('Unexpected content after YAML quoted string', offset + quoted.length + trailing);
+    return unquoteYamlString(quoted)!;
   }
 
-  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-    const inner = trimmed.slice(1, -1).trim();
-    if (!inner) return [];
-    const items = splitTopLevelCommas(inner);
-    if (!items) throw new Error('Invalid YAML flow sequence');
-    return items.map((item) => parseYamlScalar(item, depth + 1));
+  if (trimmed.startsWith('[')) {
+    return splitYamlFlow(trimmed, offset).map((item) => parseYamlScalar(item.text, depth + 1, item.offset));
   }
 
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    const inner = trimmed.slice(1, -1).trim();
-    if (!inner) return {};
-    const entries = splitTopLevelCommas(inner);
-    if (!entries) throw new Error('Invalid YAML flow mapping');
+  if (trimmed.startsWith('{')) {
     const obj: JsonObject = {};
-    for (const entry of entries) {
-      const colonIdx = findUnquotedColon(entry);
-      if (colonIdx < 0) throw new Error('Invalid YAML flow mapping entry');
-      const rawKey = entry.slice(0, colonIdx).trim();
-      const rawVal = entry.slice(colonIdx + 1).trim();
+    for (const entry of splitYamlFlow(trimmed, offset)) {
+      const colonIdx = findUnquotedColon(entry.text);
+      if (colonIdx < 0) throw new SourceSyntaxError('Expected key: value in YAML flow mapping', entry.offset);
+      const rawKey = entry.text.slice(0, colonIdx).trim();
+      const rawVal = entry.text.slice(colonIdx + 1).trimStart();
       const key = unquoteYamlString(rawKey) ?? rawKey;
-      obj[key] = parseYamlScalar(rawVal, depth + 1);
+      obj[key] = parseYamlScalar(rawVal, depth + 1, entry.offset + entry.text.length - rawVal.length);
     }
     return obj;
   }
@@ -555,44 +693,57 @@ function parseYamlScalar(raw: string, depth: number): JsonValue {
   return trimmed;
 }
 
+function foldYamlBlock(lines: readonly string[]): string {
+  const parts: string[] = [];
+  let previous = -1;
+  for (const [index, line] of lines.entries()) {
+    if (line === '') continue;
+    if (previous < 0) {
+      parts.push('\n'.repeat(index));
+    } else {
+      const distance = index - previous;
+      const moreIndented = /^[ \t]/.test(lines[previous]!) || /^[ \t]/.test(line);
+      parts.push(moreIndented ? '\n'.repeat(distance) : distance === 1 ? ' ' : '\n'.repeat(distance - 1));
+    }
+    parts.push(line);
+    previous = index;
+  }
+  return parts.join('');
+}
+
 class YamlParser {
   private index = 0;
 
   constructor(private readonly lines: YamlLine[]) {}
 
   parse(): JsonValue {
-    if (this.lines.length === 0) throw new Error('Empty YAML');
-    const firstIndent = this.lines[0]?.indent ?? 0;
+    const firstIndent = this.lines[0]!.indent;
     const value = this.parseNode(firstIndent, 0);
-    if (this.index < this.lines.length) {
-      throw new Error('Unexpected trailing YAML content');
-    }
+    this.skipBlankLines();
+    const next = this.lines[this.index];
+    if (next) throw new SourceSyntaxError('Unexpected trailing YAML content', next.offset);
     return value;
   }
 
   private parseNode(expectedIndent: number, depth: number): JsonValue {
-    if (depth > MAX_YAML_DEPTH) throw new Error('YAML nesting too deep');
     const line = this.lines[this.index];
     if (!line) return null;
+    if (depth > MAX_YAML_DEPTH) throw new SourceSyntaxError('YAML nesting too deep', line.offset);
 
-    if (this.isSequenceItem(line.content)) {
+    if (YAML_SEQUENCE_ITEM.test(line.content)) {
       return this.parseSequence(expectedIndent, depth + 1);
     }
     if (findUnquotedColon(line.content) >= 0) {
       return this.parseMapping(expectedIndent, depth + 1);
     }
     this.index += 1;
-    return parseYamlScalar(line.content, depth + 1);
-  }
-
-  private isSequenceItem(content: string): boolean {
-    return content === '-' || content.startsWith('- ') || content.startsWith('-\t');
+    return parseYamlScalar(line.content, depth + 1, line.offset);
   }
 
   private parseBlockScalar(header: string, parentIndent: number): string {
     const folded = header.startsWith('>');
     const chomp = header.includes('-') ? 'strip' : header.includes('+') ? 'keep' : 'clip';
-    const collected: Array<{ indent: number; raw: string; blank: boolean }> = [];
+    const collected: YamlLine[] = [];
     let blockIndent: number | null = null;
 
     while (this.index < this.lines.length) {
@@ -603,36 +754,19 @@ class YamlParser {
         if (blockIndent === null) blockIndent = next.indent;
         if (next.indent < blockIndent) break;
       }
-      collected.push({ indent: next.indent, raw: next.raw, blank: isBlank });
+      collected.push(next);
       this.index += 1;
     }
 
-    const baseIndent = blockIndent ?? parentIndent + 2;
-    const textLines = collected.map((item) => (item.blank ? '' : item.raw.slice(baseIndent)));
+    const textLines = collected.map((line) => blockIndent === null ? '' : line.raw.slice(blockIndent));
+    const lastContent = textLines.findLastIndex((line) => line !== '');
+    const content = textLines.slice(0, lastContent + 1);
+    const trailingBreaks = collected.slice(Math.max(0, lastContent)).filter((line) => line.hasBreak).length;
+    const result = folded ? foldYamlBlock(content) : content.join('\n');
 
-    let result: string;
-    if (!folded) {
-      result = textLines.join('\n');
-    } else {
-      const parts: string[] = [];
-      for (let i = 0; i < textLines.length; i += 1) {
-        const cur = textLines[i]!;
-        if (i === 0) {
-          parts.push(cur);
-        } else if (cur === '') {
-          parts.push('\n');
-        } else if (textLines[i - 1] === '') {
-          parts.push(cur);
-        } else {
-          parts.push(` ${cur}`);
-        }
-      }
-      result = parts.join('');
-    }
-
-    if (chomp === 'strip') return result.replace(/\n+$/, '');
-    if (chomp === 'keep') return `${result}\n`;
-    return result.replace(/\n+$/, '');
+    if (chomp === 'keep') return result + '\n'.repeat(trailingBreaks);
+    if (chomp === 'clip' && lastContent >= 0 && trailingBreaks > 0) return result + '\n';
+    return result;
   }
 
   private parseSequence(seqIndent: number, depth: number): JsonArray {
@@ -645,10 +779,11 @@ class YamlParser {
         continue;
       }
       if (line.indent < seqIndent) break;
-      if (line.indent > seqIndent) throw new Error('Unexpected indentation in YAML sequence');
-      if (!this.isSequenceItem(line.content)) break;
+      if (line.indent > seqIndent) throw new SourceSyntaxError('Unexpected indentation in YAML sequence', line.offset);
+      if (!YAML_SEQUENCE_ITEM.test(line.content)) break;
 
-      const rest = line.content.slice(1).trim();
+      const rest = line.content.slice(1).trimStart();
+      const restOffset = line.offset + line.content.length - rest.length;
       const itemContentIndent = line.indent + 2;
       this.index += 1;
 
@@ -662,26 +797,19 @@ class YamlParser {
         }
       } else if (/^[|>][+-]?$/.test(rest)) {
         arr.push(this.parseBlockScalar(rest, line.indent));
-      } else if (this.isSequenceItem(rest)) {
-        // Inline nested sequence: "- - value"
+      } else if (YAML_SEQUENCE_ITEM.test(rest) || findUnquotedColon(rest) >= 0) {
+        // Treat inline sequence and mapping entries as child lines.
         const synthetic: YamlLine = {
+          hasBreak: line.hasBreak,
           indent: itemContentIndent,
           content: rest,
           raw: ' '.repeat(itemContentIndent) + rest,
+          offset: restOffset,
         };
         this.lines.splice(this.index, 0, synthetic);
-        arr.push(this.parseSequence(itemContentIndent, depth + 1));
-      } else if (findUnquotedColon(rest) >= 0) {
-        // Inline mapping inside sequence item: "- key: val\n  key2: val2"
-        const synthetic: YamlLine = {
-          indent: itemContentIndent,
-          content: rest,
-          raw: ' '.repeat(itemContentIndent) + rest,
-        };
-        this.lines.splice(this.index, 0, synthetic);
-        arr.push(this.parseMapping(itemContentIndent, depth + 1));
+        arr.push(this.parseNode(itemContentIndent, depth));
       } else {
-        arr.push(parseYamlScalar(rest, depth + 1));
+        arr.push(parseYamlScalar(rest, depth + 1, restOffset));
       }
     }
 
@@ -698,16 +826,16 @@ class YamlParser {
         continue;
       }
       if (line.indent < mapIndent) break;
-      if (line.indent > mapIndent) throw new Error('Unexpected indentation in YAML mapping');
-      if (this.isSequenceItem(line.content)) break;
+      if (line.indent > mapIndent) throw new SourceSyntaxError('Unexpected indentation in YAML mapping', line.offset);
+      if (YAML_SEQUENCE_ITEM.test(line.content)) break;
 
       const colonIdx = findUnquotedColon(line.content);
-      if (colonIdx < 0) throw new Error('Expected key: value in YAML mapping');
+      if (colonIdx < 0) throw new SourceSyntaxError('Expected key: value in YAML mapping', line.offset);
 
       const rawKey = line.content.slice(0, colonIdx).trim();
-      if (!rawKey) throw new Error('Empty YAML key');
+      if (!rawKey) throw new SourceSyntaxError('Empty YAML key', line.offset);
       const key = unquoteYamlString(rawKey) ?? rawKey;
-      const rest = line.content.slice(colonIdx + 1).trim();
+      const rest = line.content.slice(colonIdx + 1).trimStart();
       this.index += 1;
 
       if (rest === '') {
@@ -715,7 +843,7 @@ class YamlParser {
         const next = this.lines[this.index];
         if (!next || next.indent < mapIndent) {
           obj[key] = null;
-        } else if (next.indent === mapIndent && this.isSequenceItem(next.content)) {
+        } else if (next.indent === mapIndent && YAML_SEQUENCE_ITEM.test(next.content)) {
           // Common YAML style where sequence dashes align with the parent mapping key
           obj[key] = this.parseSequence(next.indent, depth + 1);
         } else if (next.indent > mapIndent) {
@@ -726,7 +854,7 @@ class YamlParser {
       } else if (/^[|>][+-]?$/.test(rest)) {
         obj[key] = this.parseBlockScalar(rest, line.indent);
       } else {
-        obj[key] = parseYamlScalar(rest, depth + 1);
+        obj[key] = parseYamlScalar(rest, depth + 1, line.offset + line.content.length - rest.length);
       }
     }
 
@@ -741,44 +869,43 @@ class YamlParser {
 }
 
 export function parseYaml(input: string): JsonObject | JsonArray | null {
+  const result = readYaml(input);
+  return result && 'value' in result ? result.value : null;
+}
+
+function readYaml(input: string): SourceResult<JsonObject | JsonArray> {
   const cleaned = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const rawLines = cleaned.split('\n');
   const lines: YamlLine[] = [];
+  let lineStart = 0;
+  let hasDocumentStart = false;
+  let tabOffset: number | undefined;
 
-  for (const raw of rawLines) {
-    const trimmed = raw.trim();
-    if (trimmed === '---' || trimmed === '...') continue;
-    const stripped = stripInlineComment(raw);
-    const content = stripped.trim();
-    if (content === '') {
-      // Preserve blank lines only if we've started content (needed for block scalars)
-      if (lines.length > 0) {
-        lines.push({ indent: 0, content: '', raw });
-      }
+  for (const [index, raw] of rawLines.entries()) {
+    const indent = raw.match(/^ */)?.[0].length ?? 0;
+    const content = stripInlineComment(raw).trim();
+    const offset = lineStart + indent;
+    lineStart += raw.length + 1;
+    if (indent === 0 && (content === '---' || content === '...')) {
+      if (content === '---' && lines.length === 0) hasDocumentStart = true;
       continue;
     }
-    const leadingSpaces = raw.match(/^[ ]*/)?.[0].length ?? 0;
-    if (raw.slice(leadingSpaces).startsWith('\t')) return null;
-    lines.push({ indent: leadingSpaces, content, raw });
+    if (!content && lines.length === 0) continue;
+    if (content && raw[indent] === '\t') tabOffset ??= offset;
+    lines.push({ indent, content, raw, offset, hasBreak: index < rawLines.length - 1 });
   }
 
-  while (lines.length > 0 && lines[lines.length - 1]!.content === '') {
-    lines.pop();
-  }
-
-  if (lines.length === 0) return null;
-
-  try {
+  const first = lines[0];
+  if (!first) return null;
+  const result = readSource(cleaned, () => {
+    if (tabOffset !== undefined) throw new SourceSyntaxError('Tabs are not allowed in YAML indentation', tabOffset);
     const parsed = new YamlParser(lines).parse();
-    // Only auto-accept YAML when it produces a structured object or array
-    // so arbitrary prose like "hello world" is never silently converted.
-    if (parsed !== null && typeof parsed === 'object') {
-      return parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+    return parsed !== null && typeof parsed === 'object' ? parsed : null;
+  });
+  // JSON and YAML share the flow prefixes { and [. Keep JSON diagnostics on
+  // ambiguous input unless a YAML document marker or block syntax identifies it.
+  return hasDocumentStart || YAML_SEQUENCE_ITEM.test(first.content) || findUnquotedColon(first.content) >= 0 ||
+    (result && 'value' in result) ? result : null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -787,49 +914,24 @@ export function parseYaml(input: string): JsonObject | JsonArray | null {
 
 export function autoConvertToJson(input: string, indent = 2): AutoConvertResult {
   const strict = parseJsonStrict(input);
-  if (strict.ok) {
+  function converted(format: DetectedFormat, result: NonNullable<SourceResult<JsonValue>>): AutoConvertResult {
+    if ('error' in result) return { ok: false, format, error: result.error };
     return {
       ok: true,
-      value: strict.value,
-      formatted: JSON.stringify(strict.value, null, indent),
-      format: 'json',
+      value: result.value,
+      formatted: JSON.stringify(result.value, null, indent),
+      format,
     };
   }
 
-  const trimmed = input.trim();
-  if (!trimmed) return strict;
-
-  if (trimmed.startsWith('<')) {
-    const xml = parseXml(trimmed);
-    if (xml) {
-      return {
-        ok: true,
-        value: xml,
-        formatted: JSON.stringify(xml, null, indent),
-        format: 'xml',
-      };
-    }
-  }
-
-  const urlParams = parseUrlParams(trimmed);
-  if (urlParams) {
-    return {
-      ok: true,
-      value: urlParams,
-      formatted: JSON.stringify(urlParams, null, indent),
-      format: 'url-params',
-    };
-  }
-
-  const yaml = parseYaml(trimmed);
-  if (yaml) {
-    return {
-      ok: true,
-      value: yaml,
-      formatted: JSON.stringify(yaml, null, indent),
-      format: 'yaml',
-    };
-  }
-
-  return strict;
+  if (strict.ok) return converted('json', { value: strict.value });
+  const xml = readXml(input);
+  if (xml) return converted('xml', xml);
+  const urlParams = readUrlParams(input);
+  if (urlParams && 'value' in urlParams) return converted('url-params', urlParams);
+  const yaml = readYaml(input);
+  if (yaml && 'value' in yaml) return converted('yaml', yaml);
+  if (urlParams) return converted('url-params', urlParams);
+  if (yaml) return converted('yaml', yaml);
+  return { ...strict, format: 'json' };
 }

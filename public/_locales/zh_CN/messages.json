@@ -666,7 +666,7 @@
     "message": "关闭"
   },
   "jsonSyntaxErrorLineCol": {
-    "message": "第 $LINE$ 行第 $COL$ 列：$DETAIL$",
+    "message": "第 $LINE$ 行第 $COL$ 列（$FORMAT$）：$DETAIL$",
     "placeholders": {
       "line": {
         "content": "$1"
@@ -674,16 +674,11 @@
       "col": {
         "content": "$2"
       },
-      "detail": {
+      "format": {
         "content": "$3"
-      }
-    }
-  },
-  "jsonSyntaxError": {
-    "message": "JSON 语法错误：$DETAIL$",
-    "placeholders": {
+      },
       "detail": {
-        "content": "$1"
+        "content": "$4"
       }
     }
   },

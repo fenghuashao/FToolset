@@ -23,8 +23,10 @@ const MAX_UNDO_STEPS = 10;
 const LARGE_JSON_THRESHOLD = 50_000;
 const FILTER_DEBOUNCE_MS = 150;
 
-function formatSourceLabel(format: Exclude<DetectedFormat, 'json'>): string {
+function formatSourceLabel(format: DetectedFormat): string {
   switch (format) {
+    case 'json':
+      return 'JSON';
     case 'url-params':
       return t('jsonFormatUrlParams');
     case 'xml':
@@ -45,7 +47,7 @@ function summarizeJson(value: JsonValue): string {
   return typeof value;
 }
 
-function resolveInitialState(launchText?: string): {
+function resolveInitialState(launchText?: string, restoreDraft?: boolean): {
   text: string;
   convertedFrom: Exclude<DetectedFormat, 'json'> | null;
   undoStack: string[];
@@ -53,7 +55,7 @@ function resolveInitialState(launchText?: string): {
   if (!launchText) {
     return { text: '', convertedFrom: null, undoStack: [] };
   }
-  if (parseJsonStrict(launchText).ok) {
+  if (restoreDraft || parseJsonStrict(launchText).ok) {
     return { text: launchText, convertedFrom: null, undoStack: [] };
   }
   const converted = autoConvertToJson(launchText, 2);
@@ -67,8 +69,8 @@ function resolveInitialState(launchText?: string): {
   return { text: launchText, convertedFrom: null, undoStack: [] };
 }
 
-export default function JsonEditor({ launchText, reportDraft }: ToolProps) {
-  const initialState = useMemo(() => resolveInitialState(launchText), [launchText]);
+export default function JsonEditor({ launchText, restoreDraft, reportDraft }: ToolProps) {
+  const initialState = useMemo(() => resolveInitialState(launchText, restoreDraft), [launchText, restoreDraft]);
 
   const [text, setText] = useState(initialState.text);
   const [undoStack, setUndoStack] = useState<string[]>(initialState.undoStack);
@@ -108,14 +110,12 @@ export default function JsonEditor({ launchText, reportDraft }: ToolProps) {
   const trimmed = text.trim();
   const parsed = useMemo(() => (trimmed ? parseJsonStrict(text) : null), [text, trimmed]);
 
-  const convertibleCandidate = useMemo(() => {
-    if (!trimmed || parsed?.ok) return null;
-    const attempt = autoConvertToJson(text, indent);
-    if (attempt.ok && attempt.format !== 'json') {
-      return attempt;
-    }
-    return null;
-  }, [trimmed, parsed, text, indent]);
+  const sourceAttempt = useMemo(
+    () => parsed && !parsed.ok ? autoConvertToJson(text, indent) : null,
+    [parsed, text, indent],
+  );
+  const convertibleCandidate = sourceAttempt?.ok ? sourceAttempt : null;
+  const syntaxError = sourceAttempt && !sourceAttempt.ok ? sourceAttempt : null;
 
   const exportOutput = useMemo(() => {
     if (!exportFormat || !parsed?.ok) return '';
@@ -177,7 +177,7 @@ export default function JsonEditor({ launchText, reportDraft }: ToolProps) {
 
   function handleFormat() {
     if (!trimmed) return;
-    const result = autoConvertToJson(text, indent);
+    const result = sourceAttempt ?? autoConvertToJson(text, indent);
     if (!result.ok) {
       setToast({ message: t('jsonInvalidAction'), error: true });
       return;
@@ -455,8 +455,7 @@ export default function JsonEditor({ launchText, reportDraft }: ToolProps) {
         </div>
       )}
 
-      {/* JSON syntax error banner (only when not convertible) */}
-      {parsed && !parsed.ok && !convertibleCandidate && (
+      {syntaxError && (
         <div
           className="flex items-start gap-2 rounded-lg border border-danger/40 bg-surface px-2.5 py-2 text-xs text-danger"
           role="alert"
@@ -465,13 +464,12 @@ export default function JsonEditor({ launchText, reportDraft }: ToolProps) {
             <Icon name="alert" size={14} />
           </span>
           <p className="min-w-0 break-words">
-            {parsed.error.line !== undefined && parsed.error.column !== undefined
-              ? t('jsonSyntaxErrorLineCol', [
-                  String(parsed.error.line),
-                  String(parsed.error.column),
-                  parsed.error.message,
-                ])
-              : t('jsonSyntaxError', parsed.error.message)}
+            {t('jsonSyntaxErrorLineCol', [
+              String(syntaxError.error.line),
+              String(syntaxError.error.column),
+              formatSourceLabel(syntaxError.format),
+              syntaxError.error.message,
+            ])}
           </p>
         </div>
       )}

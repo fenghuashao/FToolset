@@ -774,16 +774,21 @@ test('formats JSON, auto-converts pasted URL Params/XML/YAML, exports XML/TypeSc
     }, text);
   }
 
+  await simulatePaste('{\r\n  "name": "甲"\r\n}');
+  await expect(editor).toHaveValue('{\n  "name": "甲"\n}');
+
   // 1. Pasting URL Params auto-converts to formatted JSON.
   await simulatePaste('https://example.com/search?q=ftoolset&tag=json&tag=chrome');
   await expect(editor).toHaveValue('{\n  "q": "ftoolset",\n  "tag": [\n    "json",\n    "chrome"\n  ]\n}');
 
   // 2. Pasting XML auto-converts to formatted JSON.
-  await simulatePaste('<user id="7"><name>Ada</name><role>admin</role></user>');
-  await expect(editor).toHaveValue('{\n  "user": {\n    "@_id": "7",\n    "name": "Ada",\n    "role": "admin"\n  }\n}');
+  await simulatePaste('<user id="7">\r\n<name>Ada\r\nLovelace</name>\r\n<role>admin</role>\r\n</user>');
+  await expect(editor).toHaveValue('{\n  "user": {\n    "@_id": "7",\n    "name": "Ada\\nLovelace",\n    "role": "admin"\n  }\n}');
 
   // 3. Pasting YAML auto-converts to formatted JSON.
-  await simulatePaste('users:\n  - id: 1\n    name: Alice\n    active: true\n  - id: 2\n    name: Bob\n    active: false');
+  await simulatePaste('note: |\r\n  first\r\n  second\r\n');
+  await expect(editor).toHaveValue('{\n  "note": "first\\nsecond\\n"\n}');
+  await simulatePaste('users:\r\n  - id: 1\r\n    name: Alice\r\n    active: true\r\n  - id: 2\r\n    name: Bob\r\n    active: false');
   const expectedYamlJson = JSON.stringify(
     {
       users: [
@@ -839,5 +844,44 @@ test('formats JSON, auto-converts pasted URL Params/XML/YAML, exports XML/TypeSc
   await fullTab.setViewportSize({ width: 1024, height: 720 });
   await expect(fullTab.getByRole('heading', { name: 'JSON editor', exact: true })).toBeVisible();
   await expect(fullTab.getByRole('textbox', { name: 'JSON content', exact: true })).toHaveValue('[\n  "Alice"\n]');
+
+  const draftPopup = await openPopup(extension);
+  const yamlDraft = 'note: |\n  第一行\n  second line\n';
+  await draftPopup.getByRole('textbox', { name: 'JSON content', exact: true }).fill(yamlDraft);
+  await expect(draftPopup.getByRole('button', { name: 'Convert', exact: true })).toBeVisible();
+  const [draftTab] = await Promise.all([
+    extension.context.waitForEvent('page'),
+    draftPopup.getByRole('button', { name: 'Open in full tab', exact: true }).click(),
+  ]);
+  await expect(draftTab.getByRole('textbox', { name: 'JSON content', exact: true })).toHaveValue(yamlDraft);
 });
+
+for (const locale of ['en-US', 'zh-CN'] as const) {
+  test.describe(locale, () => {
+    test.use({ locale });
+
+    test('displays format-specific coordinates for invalid multiline editor input', async ({ extension }) => {
+      const popup = await openPopup(extension);
+      const searchName = locale === 'zh-CN' ? '搜索工具' : 'Search tools';
+      await popup.getByRole('button', { name: searchName, exact: true }).click();
+      const search = popup.getByRole('searchbox', { name: searchName, exact: true });
+      await search.fill('json');
+      await search.press('Enter');
+      const editor = popup.getByRole('textbox', { name: locale === 'zh-CN' ? 'JSON 内容' : 'JSON content', exact: true });
+      const alert = popup.getByRole('alert');
+
+      for (const [input, en, zh, detail] of [
+        ['<root>\r\n  <a>1</b>\r\n</root>', 'Line 2, col 7 (XML)', '第 2 行第 7 列（XML）', 'Expected </a>'],
+        ['a: 1\r\n  b: 2', 'Line 2, col 3 (YAML)', '第 2 行第 3 列（YAML）', 'Unexpected indentation'],
+        ['?a=1\r\nb=2', 'Line 2, col 1 (URL Params)', '第 2 行第 1 列（URL 参数）', 'Expected &'],
+      ] as const) {
+        await editor.fill(input);
+        await expect(alert).toContainText(locale === 'zh-CN' ? zh : en);
+        await expect(alert).toContainText(detail);
+      }
+      await editor.fill('{"valid":true}');
+      await expect(alert).toHaveCount(0);
+    });
+  });
+}
 

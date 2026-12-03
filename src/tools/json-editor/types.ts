@@ -9,8 +9,8 @@ export type DetectedFormat = 'json' | 'url-params' | 'xml' | 'yaml';
 
 export interface JsonParseErrorInfo {
   readonly message: string;
-  readonly line?: number;
-  readonly column?: number;
+  readonly line: number;
+  readonly column: number;
 }
 
 export type StrictJsonResult =
@@ -26,5 +26,6 @@ export type AutoConvertResult =
     }
   | {
       readonly ok: false;
+      readonly format: DetectedFormat;
       readonly error: JsonParseErrorInfo;
     };

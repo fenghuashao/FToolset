@@ -666,7 +666,7 @@
     "message": "Dismiss"
   },
   "jsonSyntaxErrorLineCol": {
-    "message": "Line $LINE$, col $COL$: $DETAIL$",
+    "message": "Line $LINE$, col $COL$ ($FORMAT$): $DETAIL$",
     "placeholders": {
       "line": {
         "content": "$1"
@@ -674,16 +674,11 @@
       "col": {
         "content": "$2"
       },
-      "detail": {
+      "format": {
         "content": "$3"
-      }
-    }
-  },
-  "jsonSyntaxError": {
-    "message": "Invalid JSON: $DETAIL$",
-    "placeholders": {
+      },
       "detail": {
-        "content": "$1"
+        "content": "$4"
       }
     }
   },

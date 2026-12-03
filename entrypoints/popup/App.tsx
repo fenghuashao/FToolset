@@ -24,6 +24,7 @@ interface PopupState {
   toolId: ToolId;
   activeView: ActiveView;
   launchText?: string;
+  restoreDraft: boolean;
   launchNonce: number;
   currentPageUrl: string;
   showQuickSwitcher: boolean;
@@ -31,6 +32,7 @@ interface PopupState {
 }
 
 async function loadPopup(isTabView: boolean): Promise<PopupState> {
+  const tabHandoff = isTabView ? consumeTabHandoff() : Promise.resolve(null);
   const [tabs, stored, launch, handoff] = await Promise.all([
     isTabView
       ? Promise.resolve([])
@@ -38,8 +40,8 @@ async function loadPopup(isTabView: boolean): Promise<PopupState> {
     chrome.storage.local
       .get([lastToolIdKey, quickSwitcherKey, pinnedToolIdsKey])
       .catch(() => ({} as Record<string, unknown>)),
-    consumePendingLaunch(),
-    isTabView ? consumeTabHandoff() : Promise.resolve(null),
+    tabHandoff.then((draft) => draft ? null : consumePendingLaunch()),
+    tabHandoff,
   ]);
   const currentPageUrl = isTabView
     ? (handoff?.sourceUrl ?? '')
@@ -50,6 +52,7 @@ async function loadPopup(isTabView: boolean): Promise<PopupState> {
     toolId,
     activeView: 'tool',
     launchText: launch?.text ?? handoff?.text,
+    restoreDraft: handoff !== null,
     launchNonce: 0,
     currentPageUrl,
     showQuickSwitcher: stored[quickSwitcherKey] !== false,
@@ -151,6 +154,7 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
         toolId: id,
         activeView: 'tool',
         launchText: isSwitchingTool ? launchText : previous.launchText,
+        restoreDraft: !isSwitchingTool && previous.restoreDraft,
         launchNonce: isSwitchingTool ? previous.launchNonce + 1 : previous.launchNonce,
       };
     });
@@ -412,6 +416,7 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
                   <tool.component
                     key={`${tool.id}-${state.launchNonce}`}
                     launchText={state.launchText}
+                    restoreDraft={state.restoreDraft}
                     currentPageUrl={state.currentPageUrl}
                     openTool={openTool}
                     reportDraft={reportDraft}
