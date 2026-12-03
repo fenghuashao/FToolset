@@ -13,7 +13,7 @@ import {
   writeTabHandoff,
 } from '../../src/shared/launch';
 import type { ToolId } from '../../src/shared/tool-ids';
-import { defaultPinnedToolIds, getTool, searchTools } from '../../src/tools/registry';
+import { defaultPinnedToolIds, defaultToolId, getTool, searchTools, toolCollectionLabels } from '../../src/tools/registry';
 import { ErrorBoundary } from './ErrorBoundary';
 import { PopupToolbar } from './PopupToolbar';
 import { ToolCatalog } from './ToolCatalog';
@@ -31,6 +31,12 @@ interface PopupState {
   pinnedToolIds: ToolId[];
 }
 
+function rememberDailyTool(id: ToolId) {
+  if (getTool(id).collection === 'daily') {
+    void chrome.storage.local.set({ [lastToolIdKey]: id }).catch(() => undefined);
+  }
+}
+
 async function loadPopup(isTabView: boolean): Promise<PopupState> {
   const tabHandoff = isTabView ? consumeTabHandoff() : Promise.resolve(null);
   const [tabs, stored, launch, handoff] = await Promise.all([
@@ -46,8 +52,10 @@ async function loadPopup(isTabView: boolean): Promise<PopupState> {
   const currentPageUrl = isTabView
     ? (handoff?.sourceUrl ?? '')
     : getShareablePageUrl(tabs[0]?.url);
-  const toolId = getTool(launch?.toolId ?? handoff?.toolId ?? stored[lastToolIdKey]).id;
-  void chrome.storage.local.set({ [lastToolIdKey]: toolId }).catch(() => undefined);
+  const savedTool = getTool(stored[lastToolIdKey]);
+  const lastDailyToolId = savedTool.collection === 'daily' ? savedTool.id : defaultToolId;
+  const toolId = launch?.toolId ?? handoff?.toolId ?? lastDailyToolId;
+  rememberDailyTool(toolId);
   return {
     toolId,
     activeView: 'tool',
@@ -71,7 +79,7 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
   const draftRef = useRef<string | undefined>(undefined);
   const tool = state && getTool(state.toolId);
   const trimmedQuery = query.trim();
-  const searchResults = searchOpen && trimmedQuery !== '' ? searchTools(trimmedQuery, t) : [];
+  const searchResults = searchOpen && trimmedQuery !== '' ? searchTools(trimmedQuery, t, 'toolbar') : [];
 
   useEffect(() => {
     let mounted = true;
@@ -158,7 +166,7 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
         launchNonce: isSwitchingTool ? previous.launchNonce + 1 : previous.launchNonce,
       };
     });
-    void chrome.storage.local.set({ [lastToolIdKey]: id }).catch(() => undefined);
+    rememberDailyTool(id);
   }, []);
 
   function openCatalog() {
@@ -244,7 +252,7 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
                       className="field h-9 py-1.5 pl-8 pr-2.5 text-[13px] focus-visible:outline-offset-0 [&::-webkit-search-cancel-button]:hidden"
                       onChange={(event) => setQuery(event.currentTarget.value)}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter' && searchResults[0]) {
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing && searchResults[0]) {
                           event.preventDefault();
                           openTool(searchResults[0].id);
                           closeSearch(false);
@@ -314,7 +322,14 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
                         >
                           <Icon name={option.icon} size={17} />
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate">{t(option.nameKey)}</span>
+                            <span className="flex flex-wrap items-baseline gap-x-2">
+                              <span className="truncate">{t(option.nameKey)}</span>
+                              {option.collection === 'developer' && (
+                                <span className="text-[11px] font-normal text-muted">
+                                  {t(toolCollectionLabels.developer)}
+                                </span>
+                              )}
+                            </span>
                             <span className="block truncate font-normal text-muted">{t(option.descKey)}</span>
                           </span>
                           {state?.activeView === 'tool' && option.id === tool?.id && <Icon name="check" size={15} />}

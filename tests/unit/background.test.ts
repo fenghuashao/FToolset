@@ -11,7 +11,10 @@ async function startBackground() {
     sender: chrome.runtime.MessageSender,
     respond: (value: ToolLaunch | null) => void,
   ) => boolean | undefined) => void>();
-  const create = vi.fn();
+  const menus = new Map<string, chrome.contextMenus.CreateProperties>();
+  const create = vi.fn((menu: chrome.contextMenus.CreateProperties) => {
+    if (menu.id) menus.set(menu.id, menu);
+  });
   const openPopup = vi.fn().mockRejectedValue(new Error('Action popup is unavailable'));
   const items: Record<string, unknown> = {};
   const session = {
@@ -25,7 +28,10 @@ async function startBackground() {
     runtime: { onInstalled: { addListener: installed }, onMessage: { addListener: messaged } },
     action: { openPopup },
     contextMenus: {
-      removeAll: (callback: () => void) => callback(),
+      removeAll: (callback: () => void) => {
+        menus.clear();
+        callback();
+      },
       create,
       onClicked: { addListener: clicked },
     },
@@ -42,23 +48,28 @@ async function startBackground() {
     expect(message({ type: consumePendingLaunchMessage }, {}, resolve)).toBe(true);
   });
 
-  return { create, openPopup, items, install, click, consume };
+  return { create, menus, openPopup, items, install, click, consume };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('multi-tool context menus', () => {
-  it('registers distinct localized actions for selections and links across tools', async () => {
-    const { create, install } = await startBackground();
+  it('replaces old context menu entries with localized daily actions on installation or update', async () => {
+    const { create, install, menus } = await startBackground();
+    menus.set('json-from-selection', {
+      id: 'json-from-selection',
+      title: 'Open selection in JSON editor',
+      contexts: ['selection'],
+    });
     install();
 
     expect(create.mock.calls.map(([menu]) => menu)).toEqual([
       { id: 'qr-from-selection', title: 'menuSelection', contexts: ['selection'] },
       { id: 'text-from-selection', title: 'menuCleanText', contexts: ['selection'] },
-      { id: 'json-from-selection', title: 'menuFormatJson', contexts: ['selection'] },
       { id: 'qr-from-link', title: 'menuLink', contexts: ['link'] },
       { id: 'clean-from-link', title: 'menuCleanLink', contexts: ['link'] },
     ]);
+    expect([...menus.keys()]).toEqual(['qr-from-selection', 'text-from-selection', 'qr-from-link', 'clean-from-link']);
   });
 
   it('routes link and selection menu clicks to their target tools when openPopup rejects', async () => {
@@ -92,5 +103,17 @@ describe('multi-tool context menus', () => {
     await expect(first).resolves.toEqual({ toolId: TOOL_IDS.qrCode, text: 'first' });
     await expect(consume()).resolves.toEqual({ toolId: TOOL_IDS.textCleaner, text: 'second' });
     await expect(consume()).resolves.toBeNull();
+  });
+
+  it('ignores old JSON menu clicks and clears stale launch data after an update', async () => {
+    const { click, consume, items, openPopup } = await startBackground();
+    const text = 'label: |\r\n  first\r\n  second\r\n';
+    click({ menuItemId: 'json-from-selection', selectionText: text, editable: false });
+    await expect(consume()).resolves.toBeNull();
+    expect(openPopup).not.toHaveBeenCalled();
+
+    items[pendingLaunchKey] = { toolId: TOOL_IDS.jsonEditor, text };
+    await expect(consume()).resolves.toBeNull();
+    expect(items).not.toHaveProperty(pendingLaunchKey);
   });
 });

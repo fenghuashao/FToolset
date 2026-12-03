@@ -98,6 +98,15 @@
   "allToolsShort": {
     "message": "All"
   },
+  "toolCollections": {
+    "message": "Tool collections"
+  },
+  "dailyTools": {
+    "message": "Everyday tools"
+  },
+  "developerTools": {
+    "message": "Developer tools"
+  },
   "backToTool": {
     "message": "Back"
   },
@@ -164,9 +173,6 @@
   },
   "menuCleanText": {
     "message": "Clean & count selected text"
-  },
-  "menuFormatJson": {
-    "message": "Open selection in JSON editor"
   },
   "qrModeLabel": {
     "message": "QR code mode"

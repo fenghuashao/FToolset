@@ -33,13 +33,6 @@ export const contextToolMenus: readonly ContextToolMenu[] = [
     toolId: TOOL_IDS.textCleaner,
   },
   {
-    id: 'json-from-selection',
-    context: 'selection',
-    titleKey: 'menuFormatJson',
-    contentKey: 'selectionText',
-    toolId: TOOL_IDS.jsonEditor,
-  },
-  {
     id: 'qr-from-link',
     context: 'link',
     titleKey: 'menuLink',
@@ -106,7 +99,7 @@ export default defineBackground(() => {
       const launch = parsePendingLaunch(items[pendingLaunchKey]);
       if (!launch) return null;
       await chrome.storage.session.remove(pendingLaunchKey);
-      return launch;
+      return contextToolMenus.some((menu) => menu.toolId === launch.toolId) ? launch : null;
     }).then(sendResponse, () => sendResponse(null));
 
     // Returning true keeps the response channel open on older Chrome releases.

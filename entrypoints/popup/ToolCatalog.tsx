@@ -3,7 +3,7 @@ import { Icon } from '../../src/shared/Icon';
 import { t } from '../../src/shared/i18n';
 import { MAX_PINNED_TOOLS } from '../../src/shared/launch';
 import type { ToolId } from '../../src/shared/tool-ids';
-import { searchTools } from '../../src/tools/registry';
+import { searchTools, toolCollectionLabels, toolCollections, type ToolCollection } from '../../src/tools/registry';
 
 interface ToolCatalogProps {
   readonly activeToolId: ToolId;
@@ -26,8 +26,9 @@ export function ToolCatalog({
   onToggleQuickSwitcher,
   onBack,
 }: ToolCatalogProps) {
+  const [collection, setCollection] = useState<ToolCollection>('daily');
   const [query, setQuery] = useState('');
-  const tools = searchTools(query, t);
+  const tools = searchTools(query, t, collection);
   const pinnedFull = pinnedToolIds.length >= MAX_PINNED_TOOLS;
 
   return (
@@ -42,6 +43,24 @@ export function ToolCatalog({
           <Icon name="arrowLeft" size={14} />
           {t('backToTool')}
         </button>
+      </div>
+
+      <div aria-label={t('toolCollections')} className="flex gap-1.5" role="group">
+        {toolCollections.map((item) => (
+          <button
+            key={item}
+            aria-pressed={item === collection}
+            className="button min-w-0 flex-1"
+            onClick={() => {
+              if (item === collection) return;
+              setCollection(item);
+              setQuery('');
+            }}
+            type="button"
+          >
+            {t(toolCollectionLabels[item])}
+          </button>
+        ))}
       </div>
 
       <input

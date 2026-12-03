@@ -115,6 +115,11 @@ async function openPopup(extension: ExtensionFixture) {
   return page;
 }
 
+async function openToolbarSearch(page: Page, name = 'Search tools') {
+  await page.getByRole('button', { name, exact: true }).click();
+  return page.locator('#tool-search').getByRole('searchbox', { name, exact: true });
+}
+
 type EvaluatePopup = <T>(evaluate: () => T) => Promise<T>;
 
 function evaluateTarget(cdp: CDPSession, sessionId: string): EvaluatePopup {
@@ -529,6 +534,70 @@ test('shows pinned quick bar by default, supports corner search, and customizes 
   await expect(reopened.getByRole('heading', { name: 'All tools', exact: true })).toBeVisible();
 });
 
+test('opens developer results from explicit toolbar searches and reopens on the last everyday tool', async ({ extension }) => {
+  const popup = await openPopup(extension);
+  await popup.setViewportSize({ width: 400, height: 600 });
+  await expect(popup.getByRole('heading', { name: 'QR code generator', exact: true })).toBeVisible();
+  await popup.getByRole('button', { name: 'Text', exact: true }).click();
+
+  const results = popup.locator('#tool-search-results');
+  for (const keyword of ['jso', 'params', '参数', '转换', '过滤']) {
+    const search = await openToolbarSearch(popup);
+    await search.fill(keyword);
+    await expect(results).toBeVisible();
+    await expect(results.getByText('JSON editor', { exact: true })).toHaveCount(0);
+    await search.press('Escape');
+  }
+
+  for (const keyword of ['JSON', 'XML', 'YAML', 'YML', 'TypeScript', 'JavaScript', 'JSON格式化']) {
+    const search = await openToolbarSearch(popup);
+    await search.fill(keyword);
+    const developerResult = results.getByRole('button').filter({ hasText: 'JSON editor' });
+    await expect(developerResult.getByText('Developer tools', { exact: true })).toBeVisible();
+    await search.press('Enter');
+    await expect(popup.getByRole('heading', { name: 'JSON editor', exact: true })).toBeVisible();
+    await expect(results).toHaveCount(0);
+  }
+
+  expect(await extension.worker.evaluate(() => chrome.storage.local.get('lastToolId')))
+    .toEqual({ lastToolId: 'text-cleaner' });
+  await popup.close();
+  const reopened = await openPopup(extension);
+  await expect(reopened.getByRole('heading', { name: 'Text cleaner', exact: true })).toBeVisible();
+});
+
+test('manually pins JSON within four slots and preserves legacy pin order', async ({ extension }) => {
+  const popup = await openPopup(extension);
+  const quickNav = popup.getByRole('navigation', { name: 'Quick tool bar' });
+  const allTools = quickNav.getByRole('button', { name: 'All tools', exact: true });
+  const developer = popup.getByRole('button', { name: 'Developer tools', exact: true });
+  const daily = popup.getByRole('button', { name: 'Everyday tools', exact: true });
+  const jsonCard = popup.locator('main li', { hasText: 'JSON editor' });
+  const jsonPin = jsonCard.getByRole('button', { name: 'Pin to quick bar', exact: true });
+  await allTools.click();
+  await developer.click();
+  await expect(jsonPin).toBeDisabled();
+  await daily.click();
+  await popup.locator('main li', { hasText: 'Link cleaner' }).getByRole('button', { name: 'Pinned', exact: true }).click();
+  await developer.click();
+  await jsonPin.click();
+  await expect(quickNav.locator('div button')).toHaveText(['QR', 'Text', 'Color', 'JSON']);
+  await quickNav.getByRole('button', { name: 'JSON', exact: true }).click();
+  await expect(popup.getByRole('heading', { name: 'JSON editor', exact: true })).toBeVisible();
+  await popup.close();
+
+  await extension.worker.evaluate(() => chrome.storage.local.set({
+    lastToolId: 'json-editor',
+    pinnedToolIds: ['json-editor', 'color-picker', 'text-cleaner', 'qr-code'],
+  }));
+  const reopened = await openPopup(extension);
+  await expect(reopened.getByRole('heading', { name: 'QR code generator', exact: true })).toBeVisible();
+  await expect(reopened.getByRole('navigation', { name: 'Quick tool bar' }).locator('div button'))
+    .toHaveText(['JSON', 'Color', 'Text', 'QR']);
+  expect(await extension.worker.evaluate(() => chrome.storage.local.get('pinnedToolIds')))
+    .toEqual({ pinnedToolIds: ['json-editor', 'color-picker', 'text-cleaner', 'qr-code'] });
+});
+
 test('decodes QR images offline, allows safe links only, and rejects non-QR images', async ({ extension }) => {
   const popup = await openPopup(extension);
   await popup.setViewportSize({ width: 400, height: 600 });
@@ -756,8 +825,7 @@ test('formats JSON, auto-converts pasted URL Params/XML/YAML, exports XML/TypeSc
   await popup.setViewportSize({ width: 400, height: 600 });
 
   // Open JSON editor via Search bar (since default 4 quick-bar slots stay preserved).
-  await popup.getByRole('button', { name: 'Search tools', exact: true }).click();
-  const searchInput = popup.getByRole('searchbox', { name: 'Search tools', exact: true });
+  const searchInput = await openToolbarSearch(popup);
   await searchInput.fill('json');
   await searchInput.press('Enter');
   await expect(popup.getByRole('heading', { name: 'JSON editor', exact: true })).toBeVisible();
@@ -846,6 +914,9 @@ test('formats JSON, auto-converts pasted URL Params/XML/YAML, exports XML/TypeSc
   await expect(fullTab.getByRole('textbox', { name: 'JSON content', exact: true })).toHaveValue('[\n  "Alice"\n]');
 
   const draftPopup = await openPopup(extension);
+  const draftSearch = await openToolbarSearch(draftPopup);
+  await draftSearch.fill('JSON');
+  await draftSearch.press('Enter');
   const yamlDraft = 'note: |\n  第一行\n  second line\n';
   await draftPopup.getByRole('textbox', { name: 'JSON content', exact: true }).fill(yamlDraft);
   await expect(draftPopup.getByRole('button', { name: 'Convert', exact: true })).toBeVisible();
@@ -860,11 +931,64 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
   test.describe(locale, () => {
     test.use({ locale });
 
+    test('uses localized collections at both viewport sizes in light and dark mode', async ({ extension }) => {
+      const zh = locale === 'zh-CN';
+      const popup = await openPopup(extension);
+      await popup.setViewportSize({ width: 400, height: 600 });
+
+      async function verifyCatalog(page: Page) {
+        const main = page.locator('main');
+        const openCatalog = page.getByRole('button', { name: zh ? '全部工具' : 'All tools', exact: true });
+        const group = main.getByRole('group', { name: zh ? '工具集合' : 'Tool collections' });
+        const daily = group.getByRole('button', { name: zh ? '日常工具' : 'Everyday tools', exact: true });
+        const developer = group.getByRole('button', { name: zh ? '开发工具' : 'Developer tools', exact: true });
+        const search = main.getByRole('searchbox', { name: zh ? '搜索工具' : 'Search tools' });
+        const cards = main.locator('li');
+
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme });
+          await openCatalog.click();
+          await expect(daily).toHaveAttribute('aria-pressed', 'true');
+          await expect(search).toHaveValue('');
+          await expect(cards).toHaveCount(4);
+          await expect(main.getByText(zh ? 'JSON 编辑器' : 'JSON editor', { exact: true })).toHaveCount(0);
+          await search.fill(zh ? '二维码' : 'QR');
+          await expect(cards).toHaveCount(1);
+          await daily.focus();
+          await page.keyboard.press('Tab');
+          await expect(developer).toBeFocused();
+          await developer.press('Space');
+          await expect(developer).toHaveAttribute('aria-pressed', 'true');
+          await expect(search).toHaveValue('');
+          await expect(cards).toHaveCount(1);
+          await expect(cards.first()).toContainText(zh ? 'JSON 编辑器' : 'JSON editor');
+          await search.fill(zh ? '二维码' : 'QR');
+          await expect(cards).toHaveCount(0);
+          await search.fill(zh ? '过滤' : 'filter');
+          await expect(cards).toHaveCount(1);
+          await expect.poll(() => page.evaluate(() => ({
+            noOverflow: document.body.scrollWidth <= document.documentElement.clientWidth,
+            noClippedLabels: [...document.querySelectorAll('main [role=group] button')]
+              .every((button) => button.scrollWidth <= button.clientWidth),
+            dark: matchMedia('(prefers-color-scheme: dark)').matches,
+          }))).toEqual({ noOverflow: true, noClippedLabels: true, dark: colorScheme === 'dark' });
+          await main.getByRole('button', { name: zh ? '返回' : 'Back', exact: true }).click();
+        }
+      }
+
+      await verifyCatalog(popup);
+      const [tab] = await Promise.all([
+        extension.context.waitForEvent('page'),
+        popup.getByRole('button', { name: zh ? '在新标签页放大使用' : 'Open in full tab', exact: true }).click(),
+      ]);
+      await tab.setViewportSize({ width: 1024, height: 720 });
+      await verifyCatalog(tab);
+    });
+
     test('displays format-specific coordinates for invalid multiline editor input', async ({ extension }) => {
       const popup = await openPopup(extension);
       const searchName = locale === 'zh-CN' ? '搜索工具' : 'Search tools';
-      await popup.getByRole('button', { name: searchName, exact: true }).click();
-      const search = popup.getByRole('searchbox', { name: searchName, exact: true });
+      const search = await openToolbarSearch(popup, searchName);
       await search.fill('json');
       await search.press('Enter');
       const editor = popup.getByRole('textbox', { name: locale === 'zh-CN' ? 'JSON 内容' : 'JSON content', exact: true });

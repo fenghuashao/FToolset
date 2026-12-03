@@ -16,7 +16,7 @@ FToolset stores the last selected tool, quick-bar visibility, pinned quick-bar t
 
 ## `contextMenus`
 
-FToolset adds Chrome context menu commands for links (generate QR code, clean tracking parameters) and selected text (generate QR code, clean and count text, open in JSON editor). When the user chooses a command, FToolset reads only the selected text or target link URL from the Chrome menu event and processes it locally on the device.
+FToolset adds Chrome context menu commands for links (generate a QR code or clean tracking parameters) and selected text (generate a QR code or clean and count text). When the user chooses a command, FToolset reads only the selected text or target link URL from the Chrome menu event and processes it locally on the device.
 
 ## Remote code
 

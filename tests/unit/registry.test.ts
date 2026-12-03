@@ -45,6 +45,27 @@ describe('tool registry', () => {
     expect(ids('  ', en)).toEqual(toolRegistry.map((tool) => tool.id));
     expect(ids('timestamp', en)).toEqual([]);
   });
+
+  it('scopes catalog search to the selected collection', () => {
+    const t = (key: keyof typeof zh) => zh[key].message;
+    expect(searchTools('', t, 'daily').map(({ id }) => id)).toEqual(defaultPinnedToolIds);
+    expect(searchTools('', t, 'developer').map(({ id }) => id)).toEqual([TOOL_IDS.jsonEditor]);
+    expect(searchTools('过滤', t, 'developer').map(({ id }) => id)).toEqual([TOOL_IDS.jsonEditor]);
+    expect(searchTools('json', t, 'daily')).toEqual([]);
+    expect(searchTools('二维码', t, 'developer')).toEqual([]);
+  });
+
+  it('matches developer tools from the toolbar only when an explicit technical term is present', () => {
+    for (const catalog of [en, zh]) {
+      const t = (key: keyof typeof en) => catalog[key].message;
+      for (const query of [' JSON ', 'XML', 'YAML', 'YML', 'TypeScript', 'JavaScript', 'JSON格式化', '格式化JSON', 'JSON 过滤']) {
+        expect(searchTools(query, t, 'toolbar').map(({ id }) => id), query).toEqual([TOOL_IDS.jsonEditor]);
+      }
+      for (const query of ['参数', '转换', '过滤', '格式化', 'url', 'params', 'format', 'js', 'ts', 'jso', 'jsonify']) {
+        expect(searchTools(query, t, 'toolbar'), query).toEqual(searchTools(query, t, 'daily'));
+      }
+    }
+  });
 });
 
 describe('URL and launch helpers', () => {

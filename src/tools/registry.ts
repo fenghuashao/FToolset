@@ -3,6 +3,14 @@ import type { IconName } from '../shared/Icon';
 import type { MessageKey } from '../shared/i18n';
 import { TOOL_IDS, type ToolId } from '../shared/tool-ids';
 
+export const toolCollections = ['daily', 'developer'] as const;
+export type ToolCollection = (typeof toolCollections)[number];
+
+export const toolCollectionLabels: Record<ToolCollection, MessageKey> = {
+  daily: 'dailyTools',
+  developer: 'developerTools',
+};
+
 export interface ToolProps {
   readonly launchText?: string;
   readonly restoreDraft?: boolean;
@@ -17,6 +25,7 @@ export interface ToolDefinition {
   readonly shortNameKey: MessageKey;
   readonly descKey: MessageKey;
   readonly icon: IconName;
+  readonly collection: ToolCollection;
   readonly category: string;
   readonly keywords: readonly string[];
   readonly component: LazyExoticComponent<ComponentType<ToolProps>>;
@@ -37,6 +46,7 @@ export const toolRegistry = [
     shortNameKey: 'toolQrShortName',
     descKey: 'toolQrDescription',
     icon: 'qr',
+    collection: 'daily',
     category: 'links',
     keywords: ['qr', 'qrcode', 'barcode', 'scan', 'decode', 'link', 'url', '二维码', '生成', '识别', '扫码', '链接'],
     component: lazy(() => import('./qr-code')),
@@ -47,6 +57,7 @@ export const toolRegistry = [
     shortNameKey: 'toolLinkShortName',
     descKey: 'toolLinkDescription',
     icon: 'link',
+    collection: 'daily',
     category: 'links',
     keywords: ['link', 'url', 'clean', 'utm', 'tracker', 'tracking', 'strip', 'params', '链接', '净化', '追踪', '参数', '网址', '去参数'],
     component: lazy(() => import('./link-cleaner')),
@@ -57,6 +68,7 @@ export const toolRegistry = [
     shortNameKey: 'toolTextShortName',
     descKey: 'toolTextDescription',
     icon: 'text',
+    collection: 'daily',
     category: 'text',
     keywords: ['text', 'word', 'count', 'clean', 'spaces', 'lines', 'pdf', 'case', '文字', '文本', '字数', '统计', '空格', '空行', '断行', '去重', '大小写'],
     component: lazy(() => import('./text-cleaner')),
@@ -67,6 +79,7 @@ export const toolRegistry = [
     shortNameKey: 'toolColorShortName',
     descKey: 'toolColorDescription',
     icon: 'eyedropper',
+    collection: 'daily',
     category: 'color',
     keywords: ['color', 'colour', 'picker', 'eyedropper', 'hex', 'rgb', 'hsl', 'wcag', 'contrast', 'palette', 'swatch', '取色', '颜色', '色值', '配色', '吸管', '对比度', '色板'],
     component: lazy(() => import('./color-picker')),
@@ -77,6 +90,7 @@ export const toolRegistry = [
     shortNameKey: 'toolJsonShortName',
     descKey: 'toolJsonDescription',
     icon: 'braces',
+    collection: 'developer',
     category: 'data',
     keywords: [
       'json', 'editor', 'format', 'pretty', 'minify', 'compress', 'escape', 'unescape',
@@ -92,9 +106,26 @@ export function getTool(id: unknown): ToolDefinition {
   return toolRegistry.find((tool) => tool.id === id) ?? toolRegistry[0];
 }
 
-export function searchTools(query: string, translate: (key: MessageKey) => string): ToolDefinition[] {
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+const developerSearchTerms = new Set(['json', 'xml', 'yaml', 'yml', 'typescript', 'javascript']);
+
+export function searchTools(
+  query: string,
+  translate: (key: MessageKey) => string,
+  scope?: ToolCollection | 'toolbar',
+): ToolDefinition[] {
+  // Chinese action words can be typed next to a technical term, as in JSON格式化.
+  const terms = query.toLowerCase()
+    .split(/\s+|(?<=[a-z0-9])(?=\p{Script=Han})|(?<=\p{Script=Han})(?=[a-z0-9])/u)
+    .filter(Boolean);
+  let collection: ToolCollection | undefined;
+  if (scope === 'toolbar') {
+    if (!terms.some((term) => developerSearchTerms.has(term))) collection = 'daily';
+  } else {
+    collection = scope;
+  }
+
   return toolRegistry.filter((tool) => {
+    if (collection && tool.collection !== collection) return false;
     const searchable = [
       translate(tool.nameKey),
       translate(tool.shortNameKey),

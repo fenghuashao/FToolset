@@ -98,6 +98,15 @@
   "allToolsShort": {
     "message": "全部"
   },
+  "toolCollections": {
+    "message": "工具集合"
+  },
+  "dailyTools": {
+    "message": "日常工具"
+  },
+  "developerTools": {
+    "message": "开发工具"
+  },
   "backToTool": {
     "message": "返回"
   },
@@ -164,9 +173,6 @@
   },
   "menuCleanText": {
     "message": "整理所选文本 / 统计字数"
-  },
-  "menuFormatJson": {
-    "message": "用 JSON 编辑器格式化所选内容"
   },
   "qrModeLabel": {
     "message": "二维码模式"
