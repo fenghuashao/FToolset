@@ -17,7 +17,7 @@
 
 ## 技术架构与失败处理
 
-1. Popup 在点击时读取活动标签页，将 `tabId`、`windowId` 及可读的 URL 和标题发给 SW。SW 在首个异步操作前监听活动页切换、窗口失焦或切换、目标页导航与移除。捕获前后二次校验目标窗口焦点、活动 tab 和 URL。任意事件使该次请求失效，即使用户已切回也丢弃结果。完成校验后才打开编辑页。 [Chrome Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs#method-captureVisibleTab)
+1. Popup 记录打开时关联的活动标签页，在点击时将 `tabId`、`windowId` 及可读的 URL 和标题发给 SW。SW 在首个异步操作前监听活动页切换、窗口失焦或切换、目标页导航与移除。捕获前后二次校验目标窗口焦点、活动 tab 和 URL。任意事件使该次请求失效，即使用户已切回也丢弃结果。完成校验后才打开编辑页。 [Chrome Tabs API](https://developer.chrome.com/docs/extensions/reference/api/tabs#method-captureVisibleTab)
 2. SW 通过 `captureVisibleTab` 获取 PNG，在 SW 内存以随机 `captureId` 保存。每份编码后数据最多 16 MiB，最多暂存 2 份，TTL 为 30 秒。工作台 URL 只带 ID 或枚举的失败原因。内部编辑页单次消费，交付前删除记录，并通过过期检查及定时清理释放未读取的数据。原图和来源都只走当前请求的扩展消息及页面内存。 [Chrome 扩展消息](https://developer.chrome.com/docs/extensions/develop/concepts/messaging) · [SW 生命周期](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle)
 3. 以原图物理像素保存裁剪和标注。显示缩放只用于把指针位置映射回原图，裁剪下界向下和上界向上取整。预览和导出使用同一 Canvas 绘制规则，红框在实色遮挡前绘制。输出是新编码的扁平 PNG。可选预期在独立高对比底栏排版，宽度至少取 480 逻辑像素对应的物理宽度，窄图居中且不缩放，长文字实测换行。 [遮挡方法研究](https://doi.org/10.1515/popets-2016-0047)
 4. 来源单独折叠。复用 `cleanUrl` 去除已知追踪参数，预览最终文本，并提醒用户核对订单号、内部路径或参数。标题与 URL 不参与 PNG 构建。导入替换图片后，新图片不沿用之前页面的来源。复制 PNG 单独写入 `image/png`，下载复用二维码的 Blob 导出方式。
@@ -29,6 +29,7 @@
 | SW 休眠、过期或编辑页刷新 | 单次交接缺失时提供恢复提示和导入入口 |
 | 剪贴板失败 | 保留编辑内容并提示下载同一张成品 PNG |
 | 窄图和长预期 | 保持截图原始像素、增加左右留白、按中文和长词换行 |
+| 导入图超过 Canvas 处理范围 | 限制文件大小、像素总量和单轴尺寸，提示选择较小图片。 |
 
 ## 实施顺序
 

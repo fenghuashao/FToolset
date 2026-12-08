@@ -1,3 +1,4 @@
+import { decodeImage } from '../../shared/image';
 import type { QrLogo } from './config';
 
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;
@@ -48,13 +49,6 @@ export function readDataUrl(blob: Blob): Promise<string> {
     });
     reader.readAsDataURL(blob);
   });
-}
-
-export async function decodeImage(source: string): Promise<HTMLImageElement> {
-  const image = new Image();
-  image.src = source;
-  await image.decode();
-  return image;
 }
 
 export function drawImage(

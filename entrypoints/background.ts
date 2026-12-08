@@ -8,6 +8,7 @@ import {
   type ToolLaunch,
 } from '../src/shared/launch';
 import { TOOL_IDS, type ToolId } from '../src/shared/tool-ids';
+import { createFeedbackCaptureHandler } from '../src/tools/web-feedback/capture';
 
 interface ContextToolMenu {
   readonly id: string;
@@ -49,6 +50,7 @@ export const contextToolMenus: readonly ContextToolMenu[] = [
 ];
 
 export default defineBackground(() => {
+  const handleFeedbackCapture = createFeedbackCaptureHandler(chrome);
   // Serialize writes and read-and-remove so a consume cannot clear a newer menu click.
   let pendingOperation: Promise<unknown> = Promise.resolve();
 
@@ -91,8 +93,10 @@ export default defineBackground(() => {
       .catch(() => undefined);
   });
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message?.type !== consumePendingLaunchMessage) return;
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type !== consumePendingLaunchMessage) {
+      return handleFeedbackCapture(message, sender, sendResponse);
+    }
 
     void withPending(async (): Promise<ToolLaunch | null> => {
       const items = await chrome.storage.session.get(pendingLaunchKey);

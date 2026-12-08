@@ -18,6 +18,7 @@ import sharp from 'sharp';
 
 const extensionDir = fileURLToPath(new URL('../../.output/chrome-mv3', import.meta.url));
 const fixtureUrl = 'https://ftoolset.test/articles/chess?part=1';
+const feedbackFixtureUrl = 'https://ftoolset.test/feedback?utm_source=test&case=demo';
 const qrText = 'https://github.com';
 const qrSize = 512;
 
@@ -28,12 +29,18 @@ interface ExtensionFixture {
   worker: Worker;
 }
 
-async function launchExtension(locale: string, headless: boolean | undefined, colorScheme: 'light' | 'dark' | 'no-preference' | undefined) {
+async function launchExtension(
+  locale: string,
+  headless: boolean | undefined,
+  colorScheme: 'light' | 'dark' | 'no-preference' | undefined,
+  deviceScaleFactor: number,
+) {
   const options = {
     channel: 'chromium',
     headless,
     locale,
     colorScheme,
+    deviceScaleFactor,
     acceptDownloads: true,
     args: [
       `--disable-extensions-except=${extensionDir}`,
@@ -63,11 +70,11 @@ async function launchExtension(locale: string, headless: boolean | undefined, co
 }
 
 const test = base.extend<{ extension: ExtensionFixture }>({
-  extension: async ({ colorScheme, headless, locale }, use) => {
+  extension: async ({ colorScheme, deviceScaleFactor, headless, locale }, use) => {
     const manifest = JSON.parse(await readFile(join(extensionDir, 'manifest.json'), 'utf8'));
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.action?.default_popup).toEqual(expect.any(String));
-    const context = await launchExtension(locale ?? 'en-US', headless, colorScheme ?? undefined);
+    const context = await launchExtension(locale ?? 'en-US', headless, colorScheme ?? undefined, deviceScaleFactor ?? 1);
     const errors: string[] = [];
     context.on('weberror', (error) => errors.push(error.error().message));
     context.on('console', (message) => {
@@ -80,6 +87,12 @@ const test = base.extend<{ extension: ExtensionFixture }>({
       await context.route(/^https?:\/\//, (route) => {
         if (route.request().url() === fixtureUrl) {
           return route.fulfill({ contentType: 'text/html', body: '<title>FToolset test article</title>' });
+        }
+        if (route.request().url() === feedbackFixtureUrl) {
+          return route.fulfill({
+            contentType: 'text/html',
+            body: '<title>Private demo title</title><style>body { margin: 0; background: #123456; }</style>',
+          });
         }
         return route.abort('blockedbyclient');
       });
@@ -209,6 +222,226 @@ async function withBrowserAction(extension: ExtensionFixture, tab: Page, inspect
 function decodeQr(pixels: Uint8Array, width: number, height: number) {
   return jsQR(new Uint8ClampedArray(pixels), width, height)?.data;
 }
+
+async function openFeedback(extension: ExtensionFixture, source: Page) {
+  const editor = extension.context.waitForEvent('page');
+  await withBrowserAction(extension, source, async (evaluate) => {
+    await expect.poll(() => evaluate(() => {
+      const button = Array.from(document.querySelectorAll('button'))
+        .find((item) => item.textContent?.trim() === 'Feedback this page');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })).toBe(true);
+  });
+  const page = await editor;
+  await page.waitForURL((url) => url.pathname === '/web-feedback.html');
+  return page;
+}
+
+function feedbackCanvas(page: Page) {
+  return page.getByLabel('Screenshot editor', { exact: true });
+}
+
+async function drawFeedbackRect(page: Page, from: [number, number], to: [number, number]) {
+  const box = await feedbackCanvas(page).boundingBox();
+  if (!box) throw new Error('Screenshot editor is not visible.');
+  await page.mouse.move(box.x + from[0] * box.width, box.y + from[1] * box.height);
+  await page.mouse.down();
+  await page.mouse.move(box.x + to[0] * box.width, box.y + to[1] * box.height, { steps: 3 });
+  await page.mouse.up();
+}
+
+async function downloadFeedback(page: Page) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download PNG', exact: true }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('web-feedback.png');
+  expect(await download.failure()).toBeNull();
+  return PNG.sync.read(await readFile(await download.path()));
+}
+
+function pixel(png: PNG, x: number, y: number): number[] {
+  const offset = (y * png.width + x) * 4;
+  return Array.from(png.data.subarray(offset, offset + 4));
+}
+
+test('captures the real active tab, exports opaque pixels, and consumes the capture once', async ({ extension }) => {
+  const source = await extension.context.newPage();
+  await source.goto(feedbackFixtureUrl);
+  const editor = await openFeedback(extension, source);
+  const canvas = feedbackCanvas(editor);
+  await expect(canvas).toBeVisible();
+  const capture = PNG.sync.read(await canvasBytes(canvas));
+  expect(pixel(capture, 10, 10)).toEqual([18, 52, 86, 255]);
+  await editor.getByRole('button', { name: 'Solid cover', exact: true }).click();
+  await drawFeedbackRect(editor, [0.25, 0.25], [0.5, 0.5]);
+  const png = await downloadFeedback(editor);
+  expect([png.width, png.height]).toEqual([capture.width, capture.height]);
+  expect(pixel(png, Math.floor(png.width * 0.4), Math.floor(png.height * 0.4))).toEqual([0, 0, 0, 255]);
+  expect(pixel(png, 10, 10)).toEqual([18, 52, 86, 255]);
+
+  await editor.reload();
+  await expect(editor.getByText(/^The screenshot has expired\./)).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Choose local image', exact: true })).toBeVisible();
+});
+
+test('recovers from a restricted page and a failed clipboard write without losing the image', async ({ extension }) => {
+  const source = await extension.context.newPage();
+  await source.goto('chrome://version/');
+  const editor = await openFeedback(extension, source);
+  await expect(editor.getByText(/^Chrome could not capture this page\./)).toBeVisible();
+  const tooWide = new PNG({ width: 65_536, height: 1 });
+  await editor.locator('input[type=file]').setInputFiles({
+    name: 'too-wide.png', mimeType: 'image/png', buffer: PNG.sync.write(tooWide),
+  });
+  await expect(editor.getByText(/^Could not open the image\./)).toBeVisible();
+  await expect(feedbackCanvas(editor)).toHaveCount(0);
+  const fixture = new PNG({ width: 32, height: 24 });
+  fixture.data.fill(Buffer.from([129, 91, 57, 255]));
+  await editor.locator('input[type=file]').setInputFiles({
+    name: 'local.png', mimeType: 'image/png', buffer: PNG.sync.write(fixture),
+  });
+  await expect(feedbackCanvas(editor)).toBeVisible();
+  await editor.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'write', {
+      configurable: true,
+      value: async () => { throw new Error('Clipboard denied by test'); },
+    });
+  });
+  await editor.getByRole('button', { name: 'Copy feedback image', exact: true }).click();
+  await expect(editor.getByText('Could not copy the image. Download the PNG instead.', { exact: true })).toBeVisible();
+  expect((await downloadFeedback(editor)).data).toEqual(fixture.data);
+});
+
+test('crops, marks, undoes and exports a narrow feedback image with an independent source', async ({ extension }) => {
+  const source = await extension.context.newPage();
+  await source.goto(feedbackFixtureUrl);
+  const editor = await openFeedback(extension, source);
+  const canvas = feedbackCanvas(editor);
+  await expect(canvas).toBeVisible();
+  await expect(editor.getByText('Private demo title', { exact: false })).toBeHidden();
+
+  await editor.getByRole('button', { name: 'Crop', exact: true }).click();
+  await drawFeedbackRect(editor, [0.1, 0.2], [0.23, 0.45]);
+  const crop = PNG.sync.read(await canvasBytes(canvas));
+  expect(crop.width).toBeLessThan(480);
+  await editor.getByRole('button', { name: 'Problem box', exact: true }).click();
+  await drawFeedbackRect(editor, [0.12, 0.2], [0.62, 0.8]);
+  const marked = PNG.sync.read(await canvasBytes(canvas));
+  expect(marked.data).not.toEqual(crop.data);
+  await editor.getByRole('button', { name: 'Undo', exact: true }).click();
+  expect(PNG.sync.read(await canvasBytes(canvas)).data).toEqual(crop.data);
+  await drawFeedbackRect(editor, [0.12, 0.2], [0.62, 0.8]);
+  await editor.getByRole('button', { name: 'Solid cover', exact: true }).click();
+  await drawFeedbackRect(editor, [0.4, 0.45], [0.75, 0.7]);
+  await editor.getByLabel('What should change?', { exact: true }).fill(
+    'Expected price is ¥149. Keep the date range and product unchanged.',
+  );
+  await expect(editor.getByRole('img', { name: 'Export preview', exact: true })).toBeVisible();
+
+  await editor.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'write', {
+      configurable: true,
+      value: async (items: ClipboardItem[]) => {
+        const [item] = items;
+        if (items.length !== 1 || item?.types.join() !== 'image/png') throw new Error('Expected only PNG');
+        const bytes = new Uint8Array(await (await item.getType('image/png')).arrayBuffer());
+        const data = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
+        document.documentElement.dataset.feedbackClipboard = btoa(data);
+      },
+    });
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      configurable: true,
+      value: async (text: string) => { document.documentElement.dataset.sourceClipboard = text; },
+    });
+  });
+  await editor.getByRole('button', { name: 'Copy feedback image', exact: true }).click();
+  await expect(editor.getByText('Feedback image copied.', { exact: true })).toBeVisible();
+  const copied = await editor.locator('html').getAttribute('data-feedback-clipboard');
+  const png = PNG.sync.read(Buffer.from(copied ?? '', 'base64'));
+  expect(png.width).toBeGreaterThanOrEqual(480);
+  expect(png.height).toBeGreaterThan(crop.height);
+  const left = Math.floor((png.width - crop.width) / 2);
+  expect(pixel(png, 2, 2)).toEqual([255, 255, 255, 255]);
+  expect(pixel(png, left + Math.floor(crop.width * 0.5), Math.floor(crop.height * 0.55))).toEqual([0, 0, 0, 255]);
+  expect(pixel(png, left + 5, 5)).toEqual([18, 52, 86, 255]);
+
+  await editor.getByText('Preview and copy source', { exact: true }).click();
+  await expect(editor.getByText('Private demo title', { exact: false })).toBeVisible();
+  await editor.getByRole('button', { name: 'Copy source details', exact: true }).click();
+  const text = await editor.locator('html').getAttribute('data-source-clipboard');
+  expect(text).toContain('https://ftoolset.test/feedback?case=demo');
+  expect(text).not.toContain('utm_source');
+  expect((await downloadFeedback(editor)).data).toEqual(png.data);
+});
+
+test('keeps ten paint undo steps, resets edits, and can paste an image after expiry', async ({ extension }) => {
+  const source = await extension.context.newPage();
+  await source.goto(feedbackFixtureUrl);
+  const editor = await openFeedback(extension, source);
+  await expect(feedbackCanvas(editor)).toBeVisible();
+  await editor.reload();
+  await expect(editor.getByText(/^The screenshot has expired\./)).toBeVisible();
+  const fixture = new PNG({ width: 320, height: 128 });
+  fixture.data.fill(Buffer.from([149, 60, 36, 255]));
+  await editor.evaluate((bytes) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes)], 'clipboard.png', { type: 'image/png' }));
+    window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, cancelable: true }));
+  }, Array.from(PNG.sync.write(fixture)));
+  const canvas = feedbackCanvas(editor);
+  await expect(canvas).toBeVisible();
+  await expect(editor.getByText('Preview and copy source', { exact: true })).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Solid cover', exact: true }).click();
+  const undo = editor.getByRole('button', { name: 'Undo', exact: true });
+  for (let index = 0; index < 10; index += 1) {
+    const x = 0.05 + index * 0.08;
+    await drawFeedbackRect(editor, [x, 0.2], [x + 0.05, 0.6]);
+  }
+  for (let index = 0; index < 10; index += 1) await undo.click();
+  expect(PNG.sync.read(await canvasBytes(canvas)).data).toEqual(fixture.data);
+
+  await drawFeedbackRect(editor, [0.2, 0.2], [0.5, 0.5]);
+  expect(PNG.sync.read(await canvasBytes(canvas)).data).not.toEqual(fixture.data);
+  await editor.getByRole('button', { name: 'Reset', exact: true }).click();
+  expect(PNG.sync.read(await canvasBytes(canvas)).data).toEqual(fixture.data);
+});
+
+test.describe('HiDPI feedback export', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test('matches every edge of a solid cover across scaled display and exported pixels', async ({ extension }) => {
+    const editor = await extension.context.newPage();
+    await editor.goto(new URL('web-feedback.html', extension.popupUrl).href);
+    const fixture = new PNG({ width: 256, height: 80 });
+    const original = [120, 95, 50, 255];
+    fixture.data.fill(Buffer.from(original));
+    await editor.locator('input[type=file]').setInputFiles({
+      name: 'scaled.png', mimeType: 'image/png', buffer: PNG.sync.write(fixture),
+    });
+    const canvas = feedbackCanvas(editor);
+    await expect(canvas).toBeVisible();
+    expect(await editor.evaluate(() => window.devicePixelRatio)).toBe(2);
+    await editor.getByRole('button', { name: 'Solid cover', exact: true }).click();
+    await canvas.evaluate((element: HTMLCanvasElement) => {
+      // Use an exact CSS size and integral viewport position so edge assertions are deterministic.
+      Object.assign(element.style, {
+        position: 'fixed', left: '16px', top: '160px', width: '128px', height: '40px',
+      });
+    });
+    await drawFeedbackRect(editor, [0.25, 0.2], [0.5, 0.7]);
+    const png = await downloadFeedback(editor);
+    expect([png.width, png.height]).toEqual([256, 80]);
+    expect(PNG.sync.read(await canvasBytes(canvas)).data).toEqual(png.data);
+    const expected = Buffer.from(fixture.data);
+    for (let y = 16; y < 56; y += 1) {
+      for (let x = 64; x < 128; x += 1) expected.set([0, 0, 0, 255], (y * png.width + x) * 4);
+    }
+    expect(png.data).toEqual(expected);
+  });
+});
 
 function decodePng(bytes: Buffer) {
   const png = PNG.sync.read(bytes);
@@ -453,6 +686,7 @@ test.describe('Chinese locale and dark mode', () => {
     await expect(popup.getByRole('textbox', { name: '内容', exact: true })).toBeVisible();
     await expect(popup.getByRole('button', { name: '搜索工具', exact: true })).toBeVisible();
     await expect(popup.getByRole('navigation', { name: '快捷切换栏', exact: true })).toBeVisible();
+    await expect(popup.getByRole('button', { name: '反馈当前网页', exact: true })).toBeVisible();
     const background = () => popup.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor);
     const darkBackground = await background();
     await popup.emulateMedia({ colorScheme: 'light' });
@@ -460,12 +694,32 @@ test.describe('Chinese locale and dark mode', () => {
     await popup.emulateMedia({ colorScheme: 'dark' });
     await expect.poll(background).toBe(darkBackground);
   });
+
+  test('localizes the feedback workbench in dark mode', async ({ extension }) => {
+    const editor = await extension.context.newPage();
+    await editor.goto(new URL('web-feedback.html?reason=changed', extension.popupUrl).href);
+    await expect(editor.getByRole('heading', { name: '网页验收反馈截图' })).toBeVisible();
+    await expect(editor.getByText(/^截图时窗口或页面发生变化/)).toBeVisible();
+    const fixture = new PNG({ width: 32, height: 32 });
+    fixture.data.fill(Buffer.from([33, 45, 77, 255]));
+    await editor.locator('input[type=file]').setInputFiles({
+      name: 'sample.png', mimeType: 'image/png', buffer: PNG.sync.write(fixture),
+    });
+    await expect(editor.getByRole('button', { name: '实色遮挡', exact: true })).toBeVisible();
+    await expect(editor.getByLabel('期望怎么改', { exact: true })).toBeVisible();
+    await expect(editor.locator('html')).toHaveAttribute('lang', /^zh-/);
+  });
 });
 
 test('preserves minimal permissions and strict offline CSP in production manifest', async () => {
   const manifest = JSON.parse(await readFile(join(extensionDir, 'manifest.json'), 'utf8'));
   expect(manifest.permissions).toEqual(['activeTab', 'storage', 'contextMenus']);
   expect(manifest.host_permissions).toBeUndefined();
+  expect(manifest.optional_permissions).toBeUndefined();
+  expect(manifest.optional_host_permissions).toBeUndefined();
+  expect(manifest.commands).toBeUndefined();
+  expect(manifest.minimum_chrome_version).toBe('111');
+  expect(manifest.version).toBe('1.3.0');
   expect(manifest.content_security_policy?.extension_pages).toContain("connect-src 'none'");
 });
 

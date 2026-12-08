@@ -13,6 +13,7 @@ import {
   writeTabHandoff,
 } from '../../src/shared/launch';
 import type { ToolId } from '../../src/shared/tool-ids';
+import { startFeedbackCaptureMessage, type FeedbackCaptureTarget } from '../../src/shared/web-feedback';
 import { defaultPinnedToolIds, defaultToolId, getTool, searchTools, toolCollectionLabels } from '../../src/tools/registry';
 import { ErrorBoundary } from './ErrorBoundary';
 import { PopupToolbar } from './PopupToolbar';
@@ -27,6 +28,7 @@ interface PopupState {
   restoreDraft: boolean;
   launchNonce: number;
   currentPageUrl: string;
+  feedbackTarget: FeedbackCaptureTarget | null;
   showQuickSwitcher: boolean;
   pinnedToolIds: ToolId[];
 }
@@ -52,6 +54,7 @@ async function loadPopup(isTabView: boolean): Promise<PopupState> {
   const currentPageUrl = isTabView
     ? (handoff?.sourceUrl ?? '')
     : getShareablePageUrl(tabs[0]?.url);
+  const [tab] = tabs;
   const savedTool = getTool(stored[lastToolIdKey]);
   const lastDailyToolId = savedTool.collection === 'daily' ? savedTool.id : defaultToolId;
   const toolId = launch?.toolId ?? handoff?.toolId ?? lastDailyToolId;
@@ -63,6 +66,12 @@ async function loadPopup(isTabView: boolean): Promise<PopupState> {
     restoreDraft: handoff !== null,
     launchNonce: 0,
     currentPageUrl,
+    feedbackTarget: tab?.id === undefined ? null : {
+      tabId: tab.id,
+      windowId: tab.windowId,
+      url: tab.url,
+      title: tab.title,
+    },
     showQuickSwitcher: stored[quickSwitcherKey] !== false,
     pinnedToolIds: parsePinnedToolIds(stored[pinnedToolIdsKey], defaultPinnedToolIds),
   };
@@ -72,6 +81,8 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
   const [state, setState] = useState<PopupState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [feedbackOpening, setFeedbackOpening] = useState(false);
+  const [feedbackOpenFailed, setFeedbackOpenFailed] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -225,6 +236,27 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
     });
     await chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?view=tab') });
     window.close();
+  }
+
+  async function openFeedback() {
+    if (!state) return;
+    setFeedbackOpening(true);
+    setFeedbackOpenFailed(false);
+    try {
+      // The worker rejects a changed target. Never retarget a click to a new foreground tab.
+      const response = await chrome.runtime.sendMessage({
+        type: startFeedbackCaptureMessage,
+        target: state.feedbackTarget,
+      });
+      if (response?.opened) {
+        window.close();
+        return;
+      }
+    } catch {
+      // The workbench may fail to open if Chrome is closing the source window.
+    }
+    setFeedbackOpenFailed(true);
+    setFeedbackOpening(false);
   }
 
   const shellContainer = isTabView ? 'mx-auto w-full max-w-3xl' : '';
@@ -397,6 +429,20 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
       </header>
 
       <main className={`grid gap-3 ${isTabView ? 'mx-auto w-full max-w-3xl px-4 py-6 sm:px-6' : 'px-4 pt-3.5 pb-4'}`}>
+        {!isTabView && (
+          <div>
+            <button
+              className="button button-primary w-full"
+              disabled={!state || feedbackOpening}
+              onClick={() => void openFeedback()}
+              type="button"
+            >
+              <Icon name="image" size={15} />
+              {t('feedbackOpen')}
+            </button>
+            {feedbackOpenFailed && <p className="mt-2 text-xs text-danger" role="alert">{t('feedbackOpenFailed')}</p>}
+          </div>
+        )}
         {tool && state ? (
           state.activeView === 'catalog' ? (
             <ToolCatalog

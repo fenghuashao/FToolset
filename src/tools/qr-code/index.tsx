@@ -3,6 +3,7 @@ import type { ChangeEvent, DragEvent } from 'react';
 import { Icon } from '../../shared/Icon';
 import { t } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n';
+import { downloadBlob, writePngToClipboard } from '../../shared/image';
 import { isSafeHttpUrl } from '../../shared/launch';
 import type { ToolProps } from '../registry';
 import {
@@ -234,8 +235,7 @@ export default function QrCode({ launchText, currentPageUrl, reportDraft }: Tool
   async function copyPng() {
     if (!ready?.image) return;
     try {
-      const item = new ClipboardItem({ 'image/png': ready.image.png });
-      await navigator.clipboard.write([item]);
+      await writePngToClipboard(ready.image.png);
       setToast({ key: 'qrCopySuccess', error: false });
     } catch {
       setToast({ key: 'qrCopyError', error: true });
@@ -244,25 +244,10 @@ export default function QrCode({ launchText, currentPageUrl, reportDraft }: Tool
 
   function download(format: 'png' | 'svg') {
     if (!ready?.image) return;
-    let url: string | undefined;
     try {
-      url = URL.createObjectURL(ready.image[format]);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `ftoolset-qr-${Date.now()}.${format}`;
-      document.body.append(link);
-      try {
-        link.click();
-      } finally {
-        link.remove();
-      }
+      downloadBlob(ready.image[format], `ftoolset-qr-${Date.now()}.${format}`);
     } catch {
       setToast({ key: 'qrDownloadError', error: true });
-    } finally {
-      if (url) {
-        const downloadUrl = url;
-        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
-      }
     }
   }
 

@@ -816,5 +816,95 @@
         "content": "$1"
       }
     }
+  },
+  "feedbackOpen": {
+    "message": "反馈当前网页"
+  },
+  "feedbackOpenFailed": {
+    "message": "无法打开反馈工作台，请重试。"
+  },
+  "feedbackTitle": {
+    "message": "网页验收反馈截图"
+  },
+  "feedbackLoading": {
+    "message": "正在加载截图…"
+  },
+  "feedbackEmpty": {
+    "message": "粘贴截图或选择本地图片。"
+  },
+  "feedbackCaptureChanged": {
+    "message": "截图时窗口或页面发生变化。请回到原网页重试，或导入图片。"
+  },
+  "feedbackCaptureUnavailable": {
+    "message": "Chrome 无法截取当前页面，请粘贴截图或选择本地图片。"
+  },
+  "feedbackCaptureTooLarge": {
+    "message": "截图过大，请粘贴或选择尺寸较小的图片。"
+  },
+  "feedbackCaptureExpired": {
+    "message": "截图已过期，请重新截取当前页或导入图片。"
+  },
+  "feedbackImportImage": {
+    "message": "选择本地图片"
+  },
+  "feedbackImportFailed": {
+    "message": "无法打开图片，请选择尺寸较小的 PNG、JPEG 或 WebP。"
+  },
+  "feedbackCanvasLabel": {
+    "message": "截图编辑区"
+  },
+  "feedbackCrop": {
+    "message": "裁剪"
+  },
+  "feedbackIssue": {
+    "message": "问题框"
+  },
+  "feedbackCover": {
+    "message": "实色遮挡"
+  },
+  "feedbackUndo": {
+    "message": "撤销"
+  },
+  "feedbackReset": {
+    "message": "重置"
+  },
+  "feedbackExpectation": {
+    "message": "期望怎么改"
+  },
+  "feedbackCopyImage": {
+    "message": "复制反馈图"
+  },
+  "feedbackDownloadImage": {
+    "message": "下载 PNG"
+  },
+  "feedbackImageCopied": {
+    "message": "已复制反馈图。"
+  },
+  "feedbackCopyFailed": {
+    "message": "无法复制图片，请下载 PNG。"
+  },
+  "feedbackDownloadFailed": {
+    "message": "无法下载 PNG，请重试。"
+  },
+  "feedbackSourceToggle": {
+    "message": "预览并复制来源说明"
+  },
+  "feedbackSourceCheck": {
+    "message": "已检查已知追踪参数。请核对标题、路径和剩余参数是否包含内部地址、订单号或其他敏感信息。"
+  },
+  "feedbackCopySource": {
+    "message": "复制来源说明"
+  },
+  "feedbackSourceCopied": {
+    "message": "已复制来源说明。"
+  },
+  "feedbackSourceCopyFailed": {
+    "message": "无法自动复制，请选中预览文字后手动复制。"
+  },
+  "feedbackPreviewLabel": {
+    "message": "成品预览"
+  },
+  "feedbackCanvasHint": {
+    "message": "在截图上拖动即可应用当前工具。"
   }
 }

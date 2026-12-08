@@ -1,6 +1,7 @@
 import QRCodeStyling from 'qr-code-styling';
 import { buildQrOptions, QR_SIZE, type QrConfig } from './config';
-import { decodeImage, drawImage } from './image';
+import { decodeImage } from '../../shared/image';
+import { drawImage } from './image';
 
 export interface QrRender {
   readonly canvas: HTMLCanvasElement;

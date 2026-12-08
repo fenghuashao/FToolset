@@ -816,5 +816,95 @@
         "content": "$1"
       }
     }
+  },
+  "feedbackOpen": {
+    "message": "Feedback this page"
+  },
+  "feedbackOpenFailed": {
+    "message": "Could not open the feedback workbench. Try again."
+  },
+  "feedbackTitle": {
+    "message": "Web feedback screenshot"
+  },
+  "feedbackLoading": {
+    "message": "Loading screenshot…"
+  },
+  "feedbackEmpty": {
+    "message": "Paste a screenshot or choose a local image."
+  },
+  "feedbackCaptureChanged": {
+    "message": "The window or page changed during capture. Return to the original page and retry, or import an image."
+  },
+  "feedbackCaptureUnavailable": {
+    "message": "Chrome could not capture this page. Paste a screenshot or choose a local image."
+  },
+  "feedbackCaptureTooLarge": {
+    "message": "The screenshot is too large. Paste or choose a smaller image."
+  },
+  "feedbackCaptureExpired": {
+    "message": "The screenshot has expired. Capture the page again, or import an image."
+  },
+  "feedbackImportImage": {
+    "message": "Choose local image"
+  },
+  "feedbackImportFailed": {
+    "message": "Could not open the image. Choose a smaller PNG, JPEG, or WebP."
+  },
+  "feedbackCanvasLabel": {
+    "message": "Screenshot editor"
+  },
+  "feedbackCrop": {
+    "message": "Crop"
+  },
+  "feedbackIssue": {
+    "message": "Problem box"
+  },
+  "feedbackCover": {
+    "message": "Solid cover"
+  },
+  "feedbackUndo": {
+    "message": "Undo"
+  },
+  "feedbackReset": {
+    "message": "Reset"
+  },
+  "feedbackExpectation": {
+    "message": "What should change?"
+  },
+  "feedbackCopyImage": {
+    "message": "Copy feedback image"
+  },
+  "feedbackDownloadImage": {
+    "message": "Download PNG"
+  },
+  "feedbackImageCopied": {
+    "message": "Feedback image copied."
+  },
+  "feedbackCopyFailed": {
+    "message": "Could not copy the image. Download the PNG instead."
+  },
+  "feedbackDownloadFailed": {
+    "message": "Could not download the PNG. Try again."
+  },
+  "feedbackSourceToggle": {
+    "message": "Preview and copy source"
+  },
+  "feedbackSourceCheck": {
+    "message": "Tracking parameters were checked. Review the title, path, and remaining parameters for internal addresses, order IDs, or other sensitive information."
+  },
+  "feedbackCopySource": {
+    "message": "Copy source details"
+  },
+  "feedbackSourceCopied": {
+    "message": "Source details copied."
+  },
+  "feedbackSourceCopyFailed": {
+    "message": "Could not copy. Select and copy the preview text."
+  },
+  "feedbackPreviewLabel": {
+    "message": "Export preview"
+  },
+  "feedbackCanvasHint": {
+    "message": "Drag on the image to apply the selected tool."
   }
 }
