@@ -1,3 +1,15 @@
+export function decodeMimeType(file: Blob): string | null {
+  const type = file.type.toLowerCase();
+  if (['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type)) return type;
+  if ((!type || type === 'application/octet-stream') && 'name' in file && typeof file.name === 'string') {
+    if (/\.png$/i.test(file.name)) return 'image/png';
+    if (/\.jpe?g$/i.test(file.name)) return 'image/jpeg';
+    if (/\.webp$/i.test(file.name)) return 'image/webp';
+    if (/\.gif$/i.test(file.name)) return 'image/gif';
+  }
+  return null;
+}
+
 export async function decodeImage(source: string): Promise<HTMLImageElement> {
   const image = new Image();
   image.src = source;

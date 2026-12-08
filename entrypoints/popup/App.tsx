@@ -13,9 +13,10 @@ import {
   writeTabHandoff,
 } from '../../src/shared/launch';
 import type { ToolId } from '../../src/shared/tool-ids';
-import { startFeedbackCaptureMessage, type FeedbackCaptureTarget } from '../../src/shared/web-feedback';
+import type { FeedbackCaptureTarget } from '../../src/shared/web-feedback';
 import { defaultPinnedToolIds, defaultToolId, getTool, searchTools, toolCollectionLabels } from '../../src/tools/registry';
 import { ErrorBoundary } from './ErrorBoundary';
+import { requestFeedbackCapture } from './feedback-capture';
 import { PopupToolbar } from './PopupToolbar';
 import { ToolCatalog } from './ToolCatalog';
 
@@ -244,11 +245,7 @@ export function App({ isTabView = false }: { readonly isTabView?: boolean }) {
     setFeedbackOpenFailed(false);
     try {
       // The worker rejects a changed target. Never retarget a click to a new foreground tab.
-      const response = await chrome.runtime.sendMessage({
-        type: startFeedbackCaptureMessage,
-        target: state.feedbackTarget,
-      });
-      if (response?.opened) {
+      if (await requestFeedbackCapture(state.feedbackTarget)) {
         window.close();
         return;
       }

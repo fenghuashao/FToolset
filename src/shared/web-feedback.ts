@@ -1,4 +1,7 @@
 export const startFeedbackCaptureMessage = 'feedback.capture';
+export const feedbackCapturePortName = 'feedback.capture';
+export const confirmFeedbackFocusMessage = 'feedback.confirm-focus';
+export const feedbackFocusMessage = 'feedback.focus';
 export const consumeFeedbackCaptureMessage = 'feedback.consume';
 
 export interface FeedbackCaptureTarget {
@@ -19,4 +22,4 @@ export interface FeedbackCapture {
   source: FeedbackCaptureSource;
 }
 
-export type FeedbackCaptureFailure = 'changed' | 'unavailable' | 'too-large';
+export type FeedbackCaptureFailure = 'changed' | 'loading' | 'unavailable' | 'too-large';

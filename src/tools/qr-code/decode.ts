@@ -1,7 +1,6 @@
 import jsQR from 'jsqr';
-import { decodeImage } from '../../shared/image';
+import { decodeImage, decodeMimeType } from '../../shared/image';
 import {
-  decodeMimeType,
   drawImage,
   MAX_FILE_BYTES,
   MAX_IMAGE_DIMENSION,

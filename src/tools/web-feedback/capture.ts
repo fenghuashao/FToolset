@@ -1,5 +1,8 @@
 import {
+  confirmFeedbackFocusMessage,
   consumeFeedbackCaptureMessage,
+  feedbackCapturePortName,
+  feedbackFocusMessage,
   startFeedbackCaptureMessage,
   type FeedbackCapture,
   type FeedbackCaptureFailure,
@@ -12,9 +15,15 @@ export const feedbackCaptureTtlMs = 30_000;
 const maxPendingCaptures = 2;
 const pngPrefix = 'data:image/png;base64,';
 const editorPath = 'web-feedback.html';
+const focusCheckTimeoutMs = 3_000;
 
 type CaptureApi = Pick<typeof chrome, 'runtime' | 'tabs' | 'windows'>;
 type CaptureResult = { capture: FeedbackCapture } | { reason: FeedbackCaptureFailure };
+
+interface PopupFocus {
+  isValid(): boolean;
+  confirm(): Promise<boolean>;
+}
 
 interface PendingCapture {
   capture: FeedbackCapture;
@@ -45,7 +54,7 @@ function canCaptureUrl(rawUrl: string | undefined): boolean {
   }
 }
 
-async function capturePage(api: CaptureApi, target: FeedbackCaptureTarget): Promise<CaptureResult> {
+async function capturePage(api: CaptureApi, target: FeedbackCaptureTarget, popup: PopupFocus): Promise<CaptureResult> {
   if (!canCaptureUrl(target.url)) return { reason: 'unavailable' };
 
   let changed = false;
@@ -62,17 +71,22 @@ async function capturePage(api: CaptureApi, target: FeedbackCaptureTarget): Prom
     markTargetChanged(removedTabId);
   };
   const onFocusChanged: Parameters<typeof api.windows.onFocusChanged.addListener>[0] = (windowId) => {
-    if (windowId !== target.windowId) changed = true;
+    // A native Action Popup can leave its host window unfocused. Only the live
+    // Popup's focus checks can distinguish this from leaving Chrome.
+    if (windowId !== target.windowId && windowId !== api.windows.WINDOW_ID_NONE) changed = true;
   };
 
   async function readActiveTarget(): Promise<chrome.tabs.Tab | undefined> {
-    const [[tab], window] = await Promise.all([
+    const [[tab], window, lastFocused] = await Promise.all([
       api.tabs.query({ active: true, windowId: target.windowId }),
       api.windows.get(target.windowId),
+      api.windows.getLastFocused(),
     ]);
-    if (changed || !window.focused || !tab?.active || tab.id !== target.tabId
+    if (changed || !popup.isValid() || lastFocused.id !== target.windowId
+      || window.state === 'minimized' || lastFocused.state === 'minimized'
+      || !tab?.active || tab.id !== target.tabId
       || tab.windowId !== target.windowId || tab.url !== target.url || tab.pendingUrl !== undefined
-      || tab.status === 'loading') return undefined;
+    ) return undefined;
     return tab;
   }
 
@@ -87,12 +101,15 @@ async function capturePage(api: CaptureApi, target: FeedbackCaptureTarget): Prom
   try {
     const before = await readActiveTarget();
     if (!before) return { reason: 'changed' };
+    if (before.status === 'loading') return { reason: 'loading' };
+    if (!await popup.confirm() || changed) return { reason: 'changed' };
     const dataUrl = await api.tabs.captureVisibleTab(target.windowId, { format: 'png' });
-    if (changed) return { reason: 'changed' };
+    if (changed || !popup.isValid()) return { reason: 'changed' };
     const tab = await readActiveTarget();
     // Chrome 121+ also exposes the last activation time. Older versions use
     // the same focus checks and events without this additional observation.
-    if (!tab || changed || tab.lastAccessed !== before.lastAccessed) return { reason: 'changed' };
+    if (!tab || tab.status === 'loading' || tab.lastAccessed !== before.lastAccessed
+      || !await popup.confirm() || changed) return { reason: 'changed' };
     if (!dataUrl.startsWith(pngPrefix) || dataUrl.length === pngPrefix.length) {
       return { reason: 'unavailable' };
     }
@@ -105,7 +122,7 @@ async function capturePage(api: CaptureApi, target: FeedbackCaptureTarget): Prom
       },
     };
   } catch {
-    return { reason: changed ? 'changed' : 'unavailable' };
+    return { reason: changed || !popup.isValid() ? 'changed' : 'unavailable' };
   } finally {
     api.tabs.onActivated.removeListener(onActivated);
     api.tabs.onUpdated.removeListener(onUpdated);
@@ -151,13 +168,14 @@ export function createFeedbackCaptureHandler(api: CaptureApi) {
     return true;
   }
 
-  async function startCapture(target: FeedbackCaptureTarget | null): Promise<boolean> {
+  async function startCapture(target: FeedbackCaptureTarget | null, popup: PopupFocus): Promise<boolean> {
     if (capturing) return false;
     capturing = true;
     try {
       if (!target) return await openFallback('unavailable');
-      const result = await capturePage(api, target);
+      const result = await capturePage(api, target, popup);
       if ('reason' in result) return await openFallback(result.reason, target.windowId);
+      if (!popup.isValid()) return await openFallback('changed', target.windowId);
 
       const oldest = pending.keys().next().value;
       if (pending.size >= maxPendingCaptures && oldest !== undefined) removeCapture(oldest);
@@ -179,28 +197,88 @@ export function createFeedbackCaptureHandler(api: CaptureApi) {
     }
   }
 
-  return (
+  function handleConnect(port: chrome.runtime.Port): void {
+    if (port.name !== feedbackCapturePortName || port.sender?.id !== api.runtime.id
+      || port.sender.url !== api.runtime.getURL('popup.html')) return;
+
+    let started = false;
+    let valid = true;
+    let nextProbeId = 0;
+    let probe: { id: number; timer: ReturnType<typeof setTimeout>; resolve: (focused: boolean) => void } | undefined;
+
+    function settleFocus(focused: boolean) {
+      const current = probe;
+      if (!current) return;
+      probe = undefined;
+      clearTimeout(current.timer);
+      current.resolve(focused);
+    }
+
+    function invalidate() {
+      valid = false;
+      settleFocus(false);
+    }
+
+    const popup: PopupFocus = {
+      isValid: () => valid,
+      confirm: () => {
+        if (!valid) return Promise.resolve(false);
+        return new Promise<boolean>((resolve) => {
+          const id = ++nextProbeId;
+          probe = { id, resolve, timer: setTimeout(invalidate, focusCheckTimeoutMs) };
+          try {
+            port.postMessage({ type: confirmFeedbackFocusMessage, probeId: id });
+          } catch {
+            invalidate();
+          }
+        });
+      },
+    };
+
+    function respond(opened: boolean) {
+      try {
+        port.postMessage({ opened });
+      } catch {
+        // Opening the workbench normally closes the native Popup.
+      }
+    }
+
+    port.onDisconnect.addListener(invalidate);
+    port.onMessage.addListener((message: unknown) => {
+      if (typeof message !== 'object' || message === null) return;
+      const { type, target, focused, probeId } = message as {
+        type?: unknown;
+        target?: unknown;
+        focused?: unknown;
+        probeId?: unknown;
+      };
+      if (type === feedbackFocusMessage) {
+        if (focused === false) invalidate();
+        if (focused === true && probe && probe.id === probeId) settleFocus(true);
+        return;
+      }
+      if (type !== startFeedbackCaptureMessage || started || (target !== null && !isCaptureTarget(target))) return;
+      started = true;
+      if (focused !== true) invalidate();
+      void startCapture(target, popup).then(respond, () => respond(false));
+    });
+  }
+
+  function handleMessage(
     message: unknown,
     sender: chrome.runtime.MessageSender,
     respond: (response: unknown) => void,
-  ): true | undefined => {
+  ): void {
     if (typeof message !== 'object' || message === null || sender.id !== api.runtime.id) return;
-    const { type, target, captureId } = message as {
+    const { type, captureId } = message as {
       type?: unknown;
-      target?: unknown;
       captureId?: unknown;
     };
-    if (type === startFeedbackCaptureMessage && sender.url === api.runtime.getURL('popup.html')) {
-      if (target !== null && !isCaptureTarget(target)) return;
-      void startCapture(target).then(
-        (opened) => respond({ opened }),
-        () => respond({ opened: false }),
-      );
-      return true;
-    }
     if (type === consumeFeedbackCaptureMessage && typeof captureId === 'string'
       && sender.url === editorUrl({ captureId })) {
       respond(consumeCapture(captureId));
     }
-  };
+  }
+
+  return { handleConnect, handleMessage };
 }

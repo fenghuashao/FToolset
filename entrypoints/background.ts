@@ -50,7 +50,8 @@ export const contextToolMenus: readonly ContextToolMenu[] = [
 ];
 
 export default defineBackground(() => {
-  const handleFeedbackCapture = createFeedbackCaptureHandler(chrome);
+  const feedback = createFeedbackCaptureHandler(chrome);
+  chrome.runtime.onConnect.addListener(feedback.handleConnect);
   // Serialize writes and read-and-remove so a consume cannot clear a newer menu click.
   let pendingOperation: Promise<unknown> = Promise.resolve();
 
@@ -95,7 +96,7 @@ export default defineBackground(() => {
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type !== consumePendingLaunchMessage) {
-      return handleFeedbackCapture(message, sender, sendResponse);
+      return feedback.handleMessage(message, sender, sendResponse);
     }
 
     void withPending(async (): Promise<ToolLaunch | null> => {

@@ -25,7 +25,11 @@ async function startBackground() {
 
   vi.stubGlobal('chrome', {
     i18n: { getMessage: (key: string) => key },
-    runtime: { onInstalled: { addListener: installed }, onMessage: { addListener: messaged } },
+    runtime: {
+      onInstalled: { addListener: installed },
+      onConnect: { addListener: vi.fn() },
+      onMessage: { addListener: messaged },
+    },
     action: { openPopup },
     contextMenus: {
       removeAll: (callback: () => void) => {

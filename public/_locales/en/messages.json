@@ -835,6 +835,9 @@
   "feedbackCaptureChanged": {
     "message": "The window or page changed during capture. Return to the original page and retry, or import an image."
   },
+  "feedbackCapturePageLoading": {
+    "message": "The page is still loading. Wait for it to finish and retry, or import a screenshot."
+  },
   "feedbackCaptureUnavailable": {
     "message": "Chrome could not capture this page. Paste a screenshot or choose a local image."
   },

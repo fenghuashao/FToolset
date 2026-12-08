@@ -835,6 +835,9 @@
   "feedbackCaptureChanged": {
     "message": "截图时窗口或页面发生变化。请回到原网页重试，或导入图片。"
   },
+  "feedbackCapturePageLoading": {
+    "message": "页面仍在加载。请等加载完成后重试，或导入截图。"
+  },
   "feedbackCaptureUnavailable": {
     "message": "Chrome 无法截取当前页面，请粘贴截图或选择本地图片。"
   },

@@ -1,17 +1,14 @@
 import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { t, type MessageKey } from '../../src/shared/i18n';
-import { decodeImage, downloadBlob, writePngToClipboard } from '../../src/shared/image';
+import { decodeImage, decodeMimeType, downloadBlob, writePngToClipboard } from '../../src/shared/image';
 import { consumeFeedbackCaptureMessage, type FeedbackCapture } from '../../src/shared/web-feedback';
 import type { Rect } from '../../src/tools/web-feedback/geometry';
+import { importFeedbackImage, validateFeedbackImage } from '../../src/tools/web-feedback/import-image';
 import { exportFeedbackPng, type FeedbackEdit } from '../../src/tools/web-feedback/render';
 import { formatFeedbackSource } from '../../src/tools/web-feedback/source';
 import { EditorCanvas, ExportPreview, type FeedbackTool } from './EditorCanvas';
 
-const maxImportBytes = 16 * 1024 * 1024;
-const maxImageDimension = 16_384;
-const maxImagePixels = 32 * 1024 * 1024;
 const historyLimit = 10;
-const supportedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const tools: ReadonlyArray<{ id: FeedbackTool; label: MessageKey }> = [
   { id: 'crop', label: 'feedbackCrop' },
   { id: 'issue', label: 'feedbackIssue' },
@@ -31,6 +28,8 @@ function reasonMessage(reason: string | null): MessageKey {
   switch (reason) {
     case 'changed':
       return 'feedbackCaptureChanged';
+    case 'loading':
+      return 'feedbackCapturePageLoading';
     case 'unavailable':
       return 'feedbackCaptureUnavailable';
     case 'too-large':
@@ -38,15 +37,6 @@ function reasonMessage(reason: string | null): MessageKey {
     default:
       return 'feedbackEmpty';
   }
-}
-
-function validateImage(image: HTMLImageElement): HTMLImageElement {
-  const { naturalWidth: width, naturalHeight: height } = image;
-  if (!width || !height || width > maxImageDimension || height > maxImageDimension
-      || width * height > maxImagePixels) {
-    throw new Error('Image dimensions are outside the supported range.');
-  }
-  return image;
 }
 
 function initialEdit(image: HTMLImageElement): FeedbackEdit {
@@ -63,18 +53,6 @@ function capturePixelRatio(image: HTMLImageElement, source?: FeedbackCapture['so
 
 function recordEdit(open: OpenImage, edit: FeedbackEdit): OpenImage {
   return { ...open, edit, history: [...open.history.slice(-(historyLimit - 1)), open.edit] };
-}
-
-async function importImage(file: File): Promise<HTMLImageElement> {
-  if (!supportedTypes.has(file.type) || file.size > maxImportBytes) {
-    throw new Error('Unsupported feedback image.');
-  }
-  const imageUrl = URL.createObjectURL(file);
-  try {
-    return validateImage(await decodeImage(imageUrl));
-  } finally {
-    URL.revokeObjectURL(imageUrl);
-  }
 }
 
 function isEditingText(target: EventTarget | null) {
@@ -123,7 +101,7 @@ export function App() {
           showMessage('feedbackCaptureExpired', true);
           return;
         }
-        const image = validateImage(await decodeImage(capture.dataUrl));
+        const image = validateFeedbackImage(await decodeImage(capture.dataUrl));
         if (loadId.current === id) openImage(id, image, capture.source);
       } catch {
         if (loadId.current === id) showMessage('feedbackCaptureExpired', true);
@@ -135,7 +113,7 @@ export function App() {
   const loadFile = useCallback(async (file: File) => {
     const id = ++loadId.current;
     try {
-      const image = await importImage(file);
+      const image = await importFeedbackImage(file);
       if (loadId.current === id) openImage(id, image);
     } catch {
       if (loadId.current === id) showMessage('feedbackImportFailed', true);
@@ -145,7 +123,7 @@ export function App() {
   useEffect(() => {
     function onPaste(event: ClipboardEvent) {
       if (isEditingText(event.target)) return;
-      const file = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith('image/'));
+      const file = Array.from(event.clipboardData?.files ?? []).find((item) => decodeMimeType(item));
       if (!file) return;
       event.preventDefault();
       void loadFile(file);

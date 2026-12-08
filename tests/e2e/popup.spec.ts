@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   chromium,
@@ -166,7 +167,7 @@ function evaluateTarget(cdp: CDPSession, sessionId: string): EvaluatePopup {
   });
 }
 
-async function withBrowserAction(extension: ExtensionFixture, tab: Page, inspect: (evaluate: EvaluatePopup) => Promise<void>) {
+async function withBrowserAction<T>(extension: ExtensionFixture, tab: Page, inspect: (evaluate: EvaluatePopup) => Promise<T>): Promise<T> {
   const browser = extension.context.browser();
   if (!browser) throw new Error('The extension context must have a Chromium browser.');
   const cdp = await browser.newBrowserCDPSession();
@@ -198,7 +199,7 @@ async function withBrowserAction(extension: ExtensionFixture, tab: Page, inspect
 
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: popupId, flatten: false });
     try {
-      await inspect(evaluateTarget(cdp, sessionId));
+      return await inspect(evaluateTarget(cdp, sessionId));
     } finally {
       await cdp.send('Target.closeTarget', { targetId: popupId }).catch((error: unknown) => {
         if (!(error instanceof Error) || !error.message.includes('No target with given id found')) {
@@ -223,20 +224,28 @@ function decodeQr(pixels: Uint8Array, width: number, height: number) {
   return jsQR(new Uint8ClampedArray(pixels), width, height)?.data;
 }
 
-async function openFeedback(extension: ExtensionFixture, source: Page) {
-  const editor = extension.context.waitForEvent('page');
-  await withBrowserAction(extension, source, async (evaluate) => {
+async function openFeedback(extension: ExtensionFixture, source: Page, popupDwellMs = 0) {
+  return withBrowserAction(extension, source, async (evaluate) => {
     await expect.poll(() => evaluate(() => {
       const button = Array.from(document.querySelectorAll('button'))
         .find((item) => item.textContent?.trim() === 'Feedback this page');
-      if (!button || button.disabled) return false;
-      button.click();
-      return true;
+      return Boolean(button && !button.disabled);
     })).toBe(true);
+    if (popupDwellMs) await delay(popupDwellMs);
+
+    // Keep the native popup alive until the worker has opened the editor.
+    const [page] = await Promise.all([
+      extension.context.waitForEvent('page'),
+      evaluate(() => {
+        const button = Array.from(document.querySelectorAll('button'))
+          .find((item) => item.textContent?.trim() === 'Feedback this page');
+        if (!button || button.disabled) throw new Error('Feedback capture button is not ready.');
+        button.click();
+      }),
+    ]);
+    await page.waitForURL((url) => url.pathname === '/web-feedback.html');
+    return page;
   });
-  const page = await editor;
-  await page.waitForURL((url) => url.pathname === '/web-feedback.html');
-  return page;
 }
 
 function feedbackCanvas(page: Page) {
@@ -285,6 +294,15 @@ test('captures the real active tab, exports opaque pixels, and consumes the capt
   await editor.reload();
   await expect(editor.getByText(/^The screenshot has expired\./)).toBeVisible();
   await expect(editor.getByRole('button', { name: 'Choose local image', exact: true })).toBeVisible();
+});
+
+test('captures the active tab after the native popup has been ready for 500 ms', async ({ extension }) => {
+  const source = await extension.context.newPage();
+  await source.goto(feedbackFixtureUrl);
+  const editor = await openFeedback(extension, source, 500);
+  const canvas = feedbackCanvas(editor);
+  await expect(canvas).toBeVisible();
+  expect(pixel(PNG.sync.read(await canvasBytes(canvas)), 10, 10)).toEqual([18, 52, 86, 255]);
 });
 
 test('recovers from a restricted page and a failed clipboard write without losing the image', async ({ extension }) => {
