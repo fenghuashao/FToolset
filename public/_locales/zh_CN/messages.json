@@ -691,11 +691,17 @@
   "jsonInputLabel": {
     "message": "JSON 内容"
   },
+  "jsonUnsafeNumber": {
+    "message": "转换会改变这个数值，已保留原文。"
+  },
   "jsonInputPlaceholder": {
     "message": "粘贴 JSON、URL Params、XML 或 YAML，自动转为 JSON…"
   },
   "jsonExportXmlTitle": {
     "message": "XML 输出"
+  },
+  "jsonXmlUnsupportedCharacters": {
+    "message": "这段 JSON 含有 XML 1.0 无法表示的字符。请编辑原文后再导出 XML。"
   },
   "jsonExportTsTitle": {
     "message": "TypeScript 类型定义"

@@ -4,6 +4,7 @@ import { t, type MessageKey } from '../../shared/i18n';
 import type { ToolProps } from '../registry';
 import {
   escapeJsonText,
+  hasUnsupportedXmlCharacters,
   formatJsonValue,
   jsonToTypeScript,
   jsonToXml,
@@ -116,12 +117,13 @@ export default function JsonEditor({ launchText, restoreDraft, reportDraft }: To
   );
   const convertibleCandidate = sourceAttempt?.ok ? sourceAttempt : null;
   const syntaxError = sourceAttempt && !sourceAttempt.ok ? sourceAttempt : null;
+  const unsafeNumber = syntaxError?.error.code === 'unsafe-number';
 
   const exportOutput = useMemo(() => {
     if (!exportFormat || !parsed?.ok) return '';
-    return exportFormat === 'xml'
-      ? jsonToXml(parsed.value)
-      : jsonToTypeScript(parsed.value);
+    if (exportFormat === 'ts') return jsonToTypeScript(parsed.value);
+    const xml = jsonToXml(parsed.value);
+    return hasUnsupportedXmlCharacters(xml) ? null : xml;
   }, [exportFormat, parsed]);
 
   const filterResult: JsFilterResult | null = useMemo(() => {
@@ -358,7 +360,7 @@ export default function JsonEditor({ launchText, restoreDraft, reportDraft }: To
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           className="button min-h-8 px-2 py-1 text-xs"
-          disabled={!trimmed}
+          disabled={!trimmed || unsafeNumber}
           onClick={handleFormat}
           type="button"
         >
@@ -468,7 +470,7 @@ export default function JsonEditor({ launchText, restoreDraft, reportDraft }: To
               String(syntaxError.error.line),
               String(syntaxError.error.column),
               formatSourceLabel(syntaxError.format),
-              syntaxError.error.message,
+              unsafeNumber ? t('jsonUnsafeNumber') : syntaxError.error.message,
             ])}
           </p>
         </div>
@@ -510,7 +512,10 @@ export default function JsonEditor({ launchText, restoreDraft, reportDraft }: To
               <div className="flex items-center gap-1">
                 <button
                   className="button min-h-7 px-2 py-0.5 text-xs"
-                  onClick={() => void copyText(exportOutput, 'jsonExportCopied')}
+                  disabled={exportOutput === null}
+                  onClick={() => {
+                    if (exportOutput !== null) void copyText(exportOutput, 'jsonExportCopied');
+                  }}
                   type="button"
                 >
                   <Icon name="copy" size={13} />
@@ -527,14 +532,18 @@ export default function JsonEditor({ launchText, restoreDraft, reportDraft }: To
                 </button>
               </div>
             </div>
-            <textarea
-              className="field min-h-36 resize-y font-mono text-xs leading-relaxed sm:min-h-60"
-              id="json-export-output"
-              readOnly
-              rows={8}
-              spellCheck={false}
-              value={exportOutput}
-            />
+            {exportOutput === null ? (
+              <p className="text-xs text-muted" role="alert">{t('jsonXmlUnsupportedCharacters')}</p>
+            ) : (
+              <textarea
+                className="field min-h-36 resize-y font-mono text-xs leading-relaxed sm:min-h-60"
+                id="json-export-output"
+                readOnly
+                rows={8}
+                spellCheck={false}
+                value={exportOutput}
+              />
+            )}
           </section>
         )}
       </div>

@@ -889,6 +889,15 @@ test('formats JSON, auto-converts pasted URL Params/XML/YAML, exports XML/TypeSc
   await popup.getByRole('button', { name: 'Close output', exact: true }).click();
   await expect(exportOutput).toHaveCount(0);
 
+  const jsonWithControlCharacter = '{"note":"first\\u0008second"}';
+  await editor.fill(jsonWithControlCharacter);
+  await popup.getByRole('button', { name: 'To XML', exact: true }).click();
+  await expect(popup.getByRole('alert')).toContainText('XML 1.0 cannot represent');
+  await expect(popup.getByRole('button', { name: 'Copy', exact: true })).toBeDisabled();
+  await expect(editor).toHaveValue(jsonWithControlCharacter);
+  await popup.getByRole('button', { name: 'Close output', exact: true }).click();
+  await editor.fill(expectedYamlJson);
+
   // 6. Tree view renders and supports collapsing/expanding.
   await popup.getByRole('button', { name: 'Tree', exact: true }).click();
   await expect(popup.getByRole('tree', { name: 'JSON tree view', exact: true })).toBeVisible();
@@ -925,6 +934,30 @@ test('formats JSON, auto-converts pasted URL Params/XML/YAML, exports XML/TypeSc
     draftPopup.getByRole('button', { name: 'Open in full tab', exact: true }).click(),
   ]);
   await expect(draftTab.getByRole('textbox', { name: 'JSON content', exact: true })).toHaveValue(yamlDraft);
+});
+
+test('keeps pasted JSON numbers whose values would change on reformatting', async ({ extension }) => {
+  const popup = await openPopup(extension);
+  const search = await openToolbarSearch(popup);
+  await search.fill('JSON');
+  await search.press('Enter');
+
+  const editor = popup.getByRole('textbox', { name: 'JSON content', exact: true });
+  const source = '{\n  "id": 9223372036854775807\n}';
+  const allowsNativePaste = await editor.evaluate((element, text) => {
+    const clipboard = new DataTransfer();
+    clipboard.setData('text/plain', text);
+    return element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }));
+  }, source);
+  expect(allowsNativePaste).toBe(true);
+
+  // Synthetic paste events do not insert text. Fill the value the browser would insert.
+  await editor.fill(source);
+  await expect(popup.getByRole('alert')).toContainText('Line 2, col 9 (JSON)');
+  await expect(popup.getByRole('alert')).toContainText('The original text was kept.');
+  await expect(popup.getByRole('button', { name: 'Format', exact: true })).toBeDisabled();
+  await expect(popup.getByRole('button', { name: 'Minify', exact: true })).toBeDisabled();
+  await expect(editor).toHaveValue(source);
 });
 
 for (const locale of ['en-US', 'zh-CN'] as const) {

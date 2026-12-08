@@ -55,6 +55,27 @@ describe('JSON strict parser and auto-converters', () => {
     });
   });
 
+  it.each(['9223372036854775807', '1e400', '1e-400', '0.1234567890123456789', '-0'])(
+    'keeps the original JSON when the number %s would change',
+    (number) => {
+      const source = `{\r\n  "value": ${number}\r\n}`;
+      expect(autoConvertToJson(source)).toMatchObject({
+        ok: false,
+        format: 'json',
+        error: { code: 'unsafe-number', line: 2, column: 12 },
+      });
+    },
+  );
+
+  it('allows equivalent numeric spellings, escaped quotes and numbers supplied as strings', () => {
+    const source = '{"\u0034":"\\\"9223372036854775807\\\"", "decimals":[10e-1,1.2500,0e9999, 0.00000010]}';
+    expect(autoConvertToJson(source)).toMatchObject({
+      ok: true,
+      format: 'json',
+      value: { '4': '"9223372036854775807"', decimals: [1, 1.25, 0, 1e-7] },
+    });
+  });
+
   it('auto-converts URL Params from full URLs, leading ?, and raw query strings', () => {
     expect(parseUrlParams('https://example.com/api?page=2&tag=a&tag=b&q=hello+world#top')).toEqual({
       page: '2',
@@ -188,6 +209,25 @@ notes: |
     expect(parseYaml('literal: |\r\n  no final break')).toEqual({ literal: 'no final break' });
   });
 
+  it('preserves URL parameters as strings and keeps YAML numbers that would change as strings', () => {
+    expect(parseUrlParams('?id=9223372036854775807&decimal=0.1234567890123456789'))
+      .toEqual({ id: '9223372036854775807', decimal: '0.1234567890123456789' });
+    expect(parseYaml('id: 9223372036854775807\ndecimal: 0.1234567890123456789\nnormal: 1.250'))
+      .toEqual({ id: '9223372036854775807', decimal: '0.1234567890123456789', normal: 1.25 });
+  });
+
+  it.each(['&shared [a, b]', '*shared', '!!str 123'])(
+    'rejects unsupported YAML syntax %s while allowing quoted literals',
+    (scalar) => {
+      expect(autoConvertToJson(`value: ${scalar}`)).toMatchObject({
+        ok: false,
+        format: 'yaml',
+        error: { line: 1, column: 8, message: expect.stringContaining('anchors, aliases and tags') },
+      });
+      expect(parseYaml(`value: '${scalar}'`)).toEqual({ value: scalar });
+    },
+  );
+
   it('detects and converts JSON, URL Params, XML, and YAML via autoConvertToJson', () => {
     const fromJson = autoConvertToJson('{"a":1}');
     expect(fromJson.ok && fromJson.format).toBe('json');
@@ -207,6 +247,13 @@ notes: |
 });
 
 describe('JSON converters (format, minify, escape/unescape, sort, XML, TypeScript)', () => {
+  it('escapes and unescapes text containing out-of-range JSON numbers without changing the numbers', () => {
+    const raw = '{ "id": 9223372036854775807, "value": 1e400 }';
+    const escaped = escapeJsonText(raw);
+    expect(JSON.parse(escaped)).toBe(raw);
+    expect(unescapeJsonText(escaped)).toEqual({ ok: true, text: raw });
+  });
+
   it('formats, minifies, sorts keys, escapes, and unescapes JSON', () => {
     const data: JsonValue = { b: 2, a: { d: 4, c: 3 } };
     expect(minifyJsonValue(data)).toBe('{"b":2,"a":{"d":4,"c":3}}');
@@ -233,6 +280,13 @@ describe('JSON converters (format, minify, escape/unescape, sort, XML, TypeScrip
     expect(unescapeJsonText('{"plain": true}')).toEqual({ ok: false });
   });
 
+  it('keeps every own data field when sorting nested keys', () => {
+    const input = JSON.parse('{"z":[{"b":2,"__proto__":"literal value"}],"a":1}') as JsonValue;
+    expect(minifyJsonValue(sortJsonKeys(input))).toBe(
+      '{"a":1,"z":[{"__proto__":"literal value","b":2}]}',
+    );
+  });
+
   it('converts JSON to well-formed XML including attributes, arrays, and escaping', () => {
     const xml = jsonToXml({
       user: {
@@ -252,6 +306,25 @@ describe('JSON converters (format, minify, escape/unescape, sort, XML, TypeScrip
     ].join('\n'));
 
     expect(jsonToXml([1, 2])).toBe('<root>\n  <item>1</item>\n  <item>2</item>\n</root>');
+  });
+
+  it('preserves declared XML namespaces and sanitizes unbound or malformed names', () => {
+    const source = '<doc:book xmlns="urn:book" xmlns:doc="urn:doc" xml:lang="en">\n'
+      + '  <doc:title doc:id="7">FToolset</doc:title>\n'
+      + '  <meta xmlns:info="urn:meta"><info:version /></meta>\n'
+      + '</doc:book>';
+    const imported = parseXml(source);
+    expect(imported).not.toBeNull();
+    const exported = jsonToXml(imported);
+    expect(exported).toContain('<doc:book xmlns="urn:book" xmlns:doc="urn:doc" xml:lang="en">');
+    expect(exported).toContain('<doc:title doc:id="7">FToolset</doc:title>');
+    expect(exported).toContain('<info:version />');
+    expect(parseXml(exported)).toEqual(imported);
+
+    expect(jsonToXml({ 'my:key': 'test' })).toBe('<my_key>test</my_key>');
+    expect(jsonToXml({ root: { '@_my:id': 1, '@_my_id': 2, 'my:key:extra': [] } })).toBe(
+      '<root my_id="1" my_id_2="2">\n  <my_key_extra />\n</root>',
+    );
   });
 
   it('generates clean TypeScript interfaces with optional fields, unions, and quoted keys', () => {

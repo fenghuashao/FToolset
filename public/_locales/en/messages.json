@@ -691,11 +691,17 @@
   "jsonInputLabel": {
     "message": "JSON content"
   },
+  "jsonUnsafeNumber": {
+    "message": "This number would change if converted. The original text was kept."
+  },
   "jsonInputPlaceholder": {
     "message": "Paste JSON, URL Params, XML, or YAML…"
   },
   "jsonExportXmlTitle": {
     "message": "XML output"
+  },
+  "jsonXmlUnsupportedCharacters": {
+    "message": "This JSON contains a character that XML 1.0 cannot represent. Edit the source to export it as XML."
   },
   "jsonExportTsTitle": {
     "message": "TypeScript interfaces"

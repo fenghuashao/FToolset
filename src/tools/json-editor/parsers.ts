@@ -106,10 +106,58 @@ function extractJsonError(input: string, error: unknown): JsonParseErrorInfo {
   return { message: rawMessage, ...offsetToLineColumn(input, offset) };
 }
 
+// Compare decimal values rather than spellings, so 1.00 and 10e-1 both round-trip as 1.
+function normalizeDecimal(literal: string): string {
+  const sign = literal.startsWith('-') ? '-' : '';
+  const [mantissa = '', exponent = '0'] = literal.slice(sign.length).split(/[eE]/, 2);
+  const [integer = '', fraction = ''] = mantissa.split('.', 2);
+  const digits = (integer + fraction).replace(/^0+/, '');
+  if (!digits) return `${sign}0`;
+
+  let end = digits.length;
+  while (digits[end - 1] === '0') end -= 1;
+  const scale = Number(exponent) - fraction.length + digits.length - end;
+  return `${sign}${digits.slice(0, end)}e${scale}`;
+}
+
+function canRoundTripNumber(literal: string, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const serialized = String(value);
+  return literal === serialized || normalizeDecimal(literal) === normalizeDecimal(serialized);
+}
+
+function findUnsafeJsonNumber(input: string): number | undefined {
+  // The input has already passed JSON.parse. Skip string literals so quoted numbers stay untouched.
+  const tokens = /"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokens.exec(input)) !== null) {
+    const token = match[0];
+    if (token === '"') {
+      let cursor = tokens.lastIndex;
+      while (input[cursor] !== '"') cursor += input[cursor] === '\\' ? 2 : 1;
+      tokens.lastIndex = cursor + 1;
+    } else if (!canRoundTripNumber(token, Number(token))) {
+      return match.index;
+    }
+  }
+  return undefined;
+}
+
 export function parseJsonStrict(input: string): StrictJsonResult {
   const cleaned = input.replace(/^\uFEFF/, '');
   try {
     const value = JSON.parse(cleaned) as JsonValue;
+    const unsafeNumber = findUnsafeJsonNumber(cleaned);
+    if (unsafeNumber !== undefined) {
+      return {
+        ok: false,
+        error: {
+          code: 'unsafe-number',
+          message: 'This number would change if converted. The original text was kept.',
+          ...offsetToLineColumn(cleaned, unsafeNumber),
+        },
+      };
+    }
     return { ok: true, value };
   } catch (error) {
     return { ok: false, error: extractJsonError(cleaned, error) };
@@ -642,8 +690,15 @@ function splitYamlFlow(text: string, offset: number): Array<{ text: string; offs
   throw new SourceSyntaxError('Expected ' + closing.at(-1) + ' before the end of the YAML flow collection', offset + text.length);
 }
 
+function checkYamlScalarFeatures(text: string, offset: number): void {
+  if (/^[&*!]/.test(text)) {
+    throw new SourceSyntaxError('YAML anchors, aliases and tags are not supported', offset);
+  }
+}
+
 function parseYamlScalar(trimmed: string, depth: number, offset: number): JsonValue {
   if (depth > MAX_YAML_DEPTH) throw new SourceSyntaxError('YAML nesting too deep', offset);
+  checkYamlScalarFeatures(trimmed, offset);
   if (trimmed === '' || trimmed === 'null' || trimmed === 'Null' || trimmed === 'NULL' || trimmed === '~') {
     return null;
   }
@@ -669,6 +724,7 @@ function parseYamlScalar(trimmed: string, depth: number, offset: number): JsonVa
       if (colonIdx < 0) throw new SourceSyntaxError('Expected key: value in YAML flow mapping', entry.offset);
       const rawKey = entry.text.slice(0, colonIdx).trim();
       const rawVal = entry.text.slice(colonIdx + 1).trimStart();
+      checkYamlScalarFeatures(rawKey, entry.offset);
       const key = unquoteYamlString(rawKey) ?? rawKey;
       obj[key] = parseYamlScalar(rawVal, depth + 1, entry.offset + entry.text.length - rawVal.length);
     }
@@ -678,12 +734,12 @@ function parseYamlScalar(trimmed: string, depth: number, offset: number): JsonVa
   // Numbers (integers without unsafe precision loss, floats, scientific, hex)
   if (/^-?(?:0|[1-9][0-9]*)$/.test(trimmed)) {
     const num = Number(trimmed);
-    if (Number.isSafeInteger(num)) return num;
+    if (Number.isSafeInteger(num) && canRoundTripNumber(trimmed, num)) return num;
     return trimmed;
   }
   if (/^-?(?:0|[1-9][0-9]*)\.[0-9]+(?:[eE][+-]?[0-9]+)?$/.test(trimmed) || /^-?(?:0|[1-9][0-9]*)[eE][+-]?[0-9]+$/.test(trimmed)) {
     const num = Number(trimmed);
-    if (Number.isFinite(num)) return num;
+    if (canRoundTripNumber(trimmed, num)) return num;
   }
   if (/^0x[0-9a-fA-F]+$/.test(trimmed)) {
     const num = Number.parseInt(trimmed, 16);
@@ -834,6 +890,7 @@ class YamlParser {
 
       const rawKey = line.content.slice(0, colonIdx).trim();
       if (!rawKey) throw new SourceSyntaxError('Empty YAML key', line.offset);
+      checkYamlScalarFeatures(rawKey, line.offset);
       const key = unquoteYamlString(rawKey) ?? rawKey;
       const rest = line.content.slice(colonIdx + 1).trimStart();
       this.index += 1;
@@ -925,6 +982,7 @@ export function autoConvertToJson(input: string, indent = 2): AutoConvertResult 
   }
 
   if (strict.ok) return converted('json', { value: strict.value });
+  if (strict.error.code === 'unsafe-number') return { ...strict, format: 'json' };
   const xml = readXml(input);
   if (xml) return converted('xml', xml);
   const urlParams = readUrlParams(input);

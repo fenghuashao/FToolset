@@ -8,6 +8,7 @@ export type JsonArray = JsonValue[];
 export type DetectedFormat = 'json' | 'url-params' | 'xml' | 'yaml';
 
 export interface JsonParseErrorInfo {
+  readonly code?: 'unsafe-number';
   readonly message: string;
   readonly line: number;
   readonly column: number;

@@ -1,3 +1,4 @@
+import { parseJsonStrict } from './parsers';
 import type { JsonArray, JsonObject, JsonValue } from './types';
 
 export function formatJsonValue(value: JsonValue, indent = 2): string {
@@ -13,12 +14,9 @@ export function minifyJsonValue(value: JsonValue): string {
  * embedded inside strings (e.g. payloads, Java/Go/JS literals, curl bodies).
  */
 export function escapeJsonText(input: string): string {
-  try {
-    const parsed = JSON.parse(input) as JsonValue;
-    return JSON.stringify(JSON.stringify(parsed));
-  } catch {
-    return JSON.stringify(input);
-  }
+  const parsed = parseJsonStrict(input);
+  if (parsed.ok) return JSON.stringify(JSON.stringify(parsed.value));
+  return JSON.stringify(input);
 }
 
 /**
@@ -53,12 +51,8 @@ export function unescapeJsonText(input: string, indent = 2): { ok: true; text: s
 
   if (candidate === null) return { ok: false };
 
-  try {
-    const nested = JSON.parse(candidate) as JsonValue;
-    return { ok: true, text: JSON.stringify(nested, null, indent) };
-  } catch {
-    return { ok: true, text: candidate };
-  }
+  const nested = parseJsonStrict(candidate);
+  return { ok: true, text: nested.ok ? JSON.stringify(nested.value, null, indent) : candidate };
 }
 
 export function sortJsonKeys(value: JsonValue): JsonValue {
@@ -66,11 +60,8 @@ export function sortJsonKeys(value: JsonValue): JsonValue {
     return value.map(sortJsonKeys);
   }
   if (value !== null && typeof value === 'object') {
-    const sorted: JsonObject = {};
-    for (const key of Object.keys(value).sort((a, b) => a.localeCompare(b))) {
-      sorted[key] = sortJsonKeys(value[key]!);
-    }
-    return sorted;
+    const entries = Object.entries(value).sort(([a], [b]) => a.localeCompare(b));
+    return Object.fromEntries(entries.map(([key, entryValue]) => [key, sortJsonKeys(entryValue)]));
   }
   return value;
 }
@@ -92,20 +83,79 @@ function escapeXmlAttr(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function isValidXmlTagName(name: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(name) && !name.toLowerCase().startsWith('xml');
+const XML_NAME_PART = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+const XML_QUALIFIED_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*(?::[A-Za-z_][A-Za-z0-9_.-]*)?$/;
+const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
+const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
+
+function namespaceDeclaration(name: string, value: JsonValue): string | null {
+  if (typeof value !== 'string' || /\s/.test(value) || value === XMLNS_NAMESPACE) return null;
+  if (name === 'xmlns') return value === XML_NAMESPACE ? null : '';
+  if (!name.startsWith('xmlns:')) return null;
+
+  const prefix = name.slice('xmlns:'.length);
+  if (!XML_NAME_PART.test(prefix) || !value) return null;
+  if (prefix === 'xml') return value === XML_NAMESPACE ? prefix : null;
+  return prefix.toLowerCase().startsWith('xml') || value === XML_NAMESPACE ? null : prefix;
 }
 
-function sanitizeXmlTagName(name: string): string {
-  const cleaned = name.replace(/[^A-Za-z0-9_.:-]/g, '_');
+function sanitizeXmlName(name: string, namespaces: ReadonlyMap<string, string>): string {
+  const [prefix, localName, extraPart] = name.split(':');
+  if (prefix && localName && extraPart === undefined && namespaces.has(prefix)
+    && XML_NAME_PART.test(localName)) {
+    return name;
+  }
+
+  const cleaned = name.replace(/[^A-Za-z0-9_.-]/g, '_');
   if (!cleaned || !/^[A-Za-z_]/.test(cleaned)) return `_${cleaned || 'item'}`;
   if (cleaned.toLowerCase().startsWith('xml')) return `_${cleaned}`;
   return cleaned;
 }
 
-function renderXmlNode(tagName: string, value: JsonValue, level: number): string {
+function expandedXmlAttributeName(name: string, namespaces: ReadonlyMap<string, string>): string {
+  const separator = name.indexOf(':');
+  if (separator < 0) return name;
+  return `${namespaces.get(name.slice(0, separator))}\n${name.slice(separator + 1)}`;
+}
+
+function renderXmlNode(
+  tagName: string,
+  value: JsonValue,
+  level: number,
+  inheritedNamespaces: ReadonlyMap<string, string> = new Map([['xml', XML_NAMESPACE]]),
+): string {
   const pad = '  '.repeat(level);
-  const tag = sanitizeXmlTagName(tagName);
+  if (Array.isArray(value) && value.length > 0) {
+    return value.map((item) => renderXmlNode(tagName, item, level, inheritedNamespaces)).join('\n');
+  }
+
+  const attrs: Array<[string, JsonValue]> = [];
+  const childEntries: Array<[string, JsonValue]> = [];
+  const declarations = new Map<string, string>();
+  let textContent: string | null = null;
+
+  if (value !== null && typeof value === 'object') {
+    for (const [key, entryVal] of Object.entries(value)) {
+      if (key.startsWith('@_') && key.length > 2) {
+        const attrName = key.slice(2);
+        const prefix = namespaceDeclaration(attrName, entryVal);
+        if (prefix !== null && typeof entryVal === 'string') {
+          declarations.set(prefix, entryVal);
+        } else {
+          attrs.push([attrName, entryVal]);
+        }
+      } else if (key === '#text') {
+        textContent = entryVal === null ? '' : String(entryVal);
+      } else {
+        childEntries.push([key, entryVal]);
+      }
+    }
+  }
+
+  const namespaces = declarations.size === 0
+    ? inheritedNamespaces
+    : new Map([...inheritedNamespaces, ...declarations]);
+  const tag = sanitizeXmlName(tagName, namespaces);
 
   if (value === null) {
     return `${pad}<${tag} />`;
@@ -116,27 +166,23 @@ function renderXmlNode(tagName: string, value: JsonValue, level: number): string
     return text === '' ? `${pad}<${tag} />` : `${pad}<${tag}>${escapeXmlText(text)}</${tag}>`;
   }
 
-  if (Array.isArray(value)) {
-    if (value.length === 0) return `${pad}<${tag} />`;
-    return value.map((item) => renderXmlNode(tag, item, level)).join('\n');
-  }
-
-  const attrs: string[] = [];
-  const childEntries: Array<[string, JsonValue]> = [];
-  let textContent: string | null = null;
-
-  for (const [key, entryVal] of Object.entries(value)) {
-    if (key.startsWith('@_') && key.length > 2) {
-      const attrName = sanitizeXmlTagName(key.slice(2));
-      attrs.push(`${attrName}="${escapeXmlAttr(entryVal === null ? '' : String(entryVal))}"`);
-    } else if (key === '#text') {
-      textContent = entryVal === null ? '' : String(entryVal);
-    } else {
-      childEntries.push([key, entryVal]);
+  const renderedAttrs = [...declarations].map(([prefix, uri]) =>
+    `xmlns${prefix ? `:${prefix}` : ''}="${escapeXmlAttr(uri)}"`,
+  );
+  const usedAttributeNames = new Set<string>();
+  for (const [rawName, entryVal] of attrs) {
+    const name = sanitizeXmlName(rawName, namespaces);
+    let uniqueName = name;
+    let suffix = 2;
+    while (usedAttributeNames.has(expandedXmlAttributeName(uniqueName, namespaces))) {
+      uniqueName = `${name}_${suffix}`;
+      suffix += 1;
     }
+    usedAttributeNames.add(expandedXmlAttributeName(uniqueName, namespaces));
+    renderedAttrs.push(`${uniqueName}="${escapeXmlAttr(entryVal === null ? '' : String(entryVal))}"`);
   }
 
-  const attrString = attrs.length > 0 ? ` ${attrs.join(' ')}` : '';
+  const attrString = renderedAttrs.length > 0 ? ` ${renderedAttrs.join(' ')}` : '';
 
   if (childEntries.length === 0) {
     if (textContent === null || textContent === '') {
@@ -150,17 +196,7 @@ function renderXmlNode(tagName: string, value: JsonValue, level: number): string
     lines.push(`${'  '.repeat(level + 1)}${escapeXmlText(textContent)}`);
   }
   for (const [childKey, childVal] of childEntries) {
-    if (Array.isArray(childVal)) {
-      if (childVal.length === 0) {
-        lines.push(`${'  '.repeat(level + 1)}<${sanitizeXmlTagName(childKey)} />`);
-      } else {
-        for (const item of childVal) {
-          lines.push(renderXmlNode(childKey, item, level + 1));
-        }
-      }
-    } else {
-      lines.push(renderXmlNode(childKey, childVal, level + 1));
-    }
+    lines.push(renderXmlNode(childKey, childVal, level + 1, namespaces));
   }
   lines.push(`${pad}</${tag}>`);
   return lines.join('\n');
@@ -172,18 +208,23 @@ export function jsonToXml(value: JsonValue, rootName = 'root'): string {
     if (keys.length === 1) {
       const onlyKey = keys[0]!;
       const onlyValue = value[onlyKey]!;
-      if (isValidXmlTagName(onlyKey) && !Array.isArray(onlyValue)) {
+      const hasReservedName = onlyKey.toLowerCase().startsWith('xml') && !onlyKey.startsWith('xml:');
+      if (!hasReservedName && XML_QUALIFIED_NAME.test(onlyKey) && !Array.isArray(onlyValue)) {
         return renderXmlNode(onlyKey, onlyValue, 0);
       }
     }
   }
 
   if (Array.isArray(value)) {
-    const items = value.map((item) => renderXmlNode('item', item, 1)).join('\n');
-    return items ? `<${rootName}>\n${items}\n</${rootName}>` : `<${rootName} />`;
+    return renderXmlNode(rootName, value.length > 0 ? { item: value } : null, 0);
   }
 
   return renderXmlNode(rootName, value, 0);
+}
+
+export function hasUnsupportedXmlCharacters(xml: string): boolean {
+  // XML 1.0 cannot represent these characters even as character references.
+  return /[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(xml);
 }
 
 /* -------------------------------------------------------------------------- */
