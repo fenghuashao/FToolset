@@ -1,8 +1,8 @@
 # FToolset 隐私政策 / Privacy Policy
 
-适用版本 / Version 1.2.0
+适用版本 / Versions 1.2.0–1.3.0
 
-文档日期 / Document date 2026-11-24
+文档日期 / Document date 2026-12-08
 
 语言 / Language: [简体中文](#简体中文) · [English](#english)
 

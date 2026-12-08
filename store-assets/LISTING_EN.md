@@ -2,11 +2,11 @@
 
 ## Short description
 
-Offline QR code generator & decoder, link cleaner, text cleaner, and screen color picker in your Chrome toolbar.
+Offline QR code generator & decoder, link cleaner, text cleaner, color picker, and JSON editor in your Chrome toolbar.
 
 ## Detailed description
 
-FToolset brings four everyday offline utilities into one lightweight Chrome toolbar popup—so you can prepare web links, copied text, and screen colors without opening random websites or uploading your data.
+FToolset helps you prepare links, text, colors, and structured data for copying or sharing from your Chrome toolbar. It includes four everyday tools and an offline JSON editor in the Developer tools collection.
 
 - **QR code generator & decoder**
   - Opens with the current tab's URL when Chrome makes it available, or accepts manual input and right-click commands on links or selected text.
@@ -21,8 +21,13 @@ FToolset brings four everyday offline utilities into one lightweight Chrome tool
 - **Screen color picker**
   - Sample any pixel on screen using Chrome's native `EyeDropper` API with zero extra permissions.
   - Copy HEX, RGB, or HSL in one click, check white/black text readability with WCAG 2.1 contrast ratios (`AAA` / `AA`), and keep recent picks and favorite swatches locally.
+- **JSON editor**
+  - Format, validate, minify, or sort JSON. Check syntax errors by line and column or inspect nested data in a collapsible tree.
+  - Paste URL query parameters, XML, or common YAML structures to convert them to JSON. Generate XML output or TypeScript interfaces from your JSON.
+  - Preview and apply filters using supported JavaScript expressions, such as picking names from a list of matching records.
 - **Fast navigation & full-tab workspace**
-  - Jump to any tool from the customizable 4-slot quick bar or inline top-bar search (`/` or `Ctrl/Cmd+K`), manage pins in **All tools**, or click **Expand** to continue in a spacious full browser tab.
+  - Jump to a pinned tool from the customizable 4-slot quick bar, find tools with inline search (`/` or `Ctrl/Cmd+K`), or browse the Everyday tools and Developer tools collections in **All tools**.
+  - Click **Expand** to continue editing the current draft in a full browser tab.
 
 Everything runs locally on your device. FToolset works completely offline after installation, uses no account, analytics, remote code, or cloud sync, and supports English and Simplified Chinese in both light and dark modes.
 

@@ -21,8 +21,8 @@ FToolset 是一个离线运行的 Chrome 工具扩展，提供二维码生成与
   - 内置黑白文字 **WCAG 2.1** 可读性对比度评估（`AAA / AA / AA 大字 / 偏低`），并在本机保存最近取色（最多 12 条）与收藏色板（最多 24 条）。
 - **JSON 编辑器**
   - 支持 JSON 格式化（2/4 空格）、语法校验（精确到行列）、折叠树视图、压缩、转义/去转义与键排序。
-  - 粘贴 URL Params、XML 或 YAML 时自动识别并转换为 JSON。
-  - 内置 JSON 转 XML、JSON 转 TypeScript 接口定义面板，以及底部 JavaScript 语法过滤框（零 `eval`，完全符合 MV3 严格 CSP），可实时过滤并一键应用到编辑器。
+  - 粘贴 URL 查询参数、XML 或常见 YAML 数据时可自动识别并转换为 JSON。
+  - 支持导出 XML 和 TypeScript 类型。可用受支持的 JavaScript 表达式筛选数据、预览结果并应用到编辑器。
 
 ## 快捷导航与大屏工作台
 
